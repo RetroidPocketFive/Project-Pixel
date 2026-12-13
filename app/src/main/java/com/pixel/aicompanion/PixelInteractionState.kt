@@ -8,6 +8,7 @@ package com.pixel.aicompanion
  */
 enum class PixelInteractionState(val expression: PixelExpression) {
     IDLE(PixelExpression.NEUTRAL),
+    BORED(PixelExpression.BORED),
     LISTENING(PixelExpression.CURIOUS),
     THINKING(PixelExpression.THINKING),
     SPEAKING(PixelExpression.SPEAKING),

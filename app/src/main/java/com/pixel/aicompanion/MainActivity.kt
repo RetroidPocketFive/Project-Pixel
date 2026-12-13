@@ -21,6 +21,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+private const val BOREDOM_TIMEOUT_MS = 30_000L
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,8 +44,18 @@ class MainActivity : ComponentActivity() {
 
 @androidx.compose.runtime.Composable
 private fun PixelHome() {
-    // The face is now derived from Pixel's activity, not selected independently.
+    // The face is derived from Pixel's activity, not selected independently.
     var interactionState by remember { mutableStateOf(PixelInteractionState.IDLE) }
+
+    // Any new activity cancels the idle timer. If nothing happens for 30 seconds,
+    // Pixel starts its bored eye-scan; real input events will reset this state later.
+    LaunchedEffect(interactionState) {
+        if (interactionState == PixelInteractionState.IDLE) {
+            delay(BOREDOM_TIMEOUT_MS)
+            interactionState = PixelInteractionState.BORED
+        }
+    }
+
     val expression = interactionState.expression
     val status = interactionState.name.lowercase()
         .replace('_', ' ')
@@ -94,7 +108,7 @@ private fun PixelHome() {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "Change Pixel's activity to preview its automatic expression.",
+                "Pixel becomes bored after 30 seconds without activity. Select another state to wake it.",
                 color = Color.LightGray,
                 fontSize = 11.sp
             )
