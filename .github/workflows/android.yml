@@ -42,6 +42,15 @@ jobs:
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
 
+      - name: Verify the APK has no internet permission
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$APK" | tee permissions.txt
+          if grep -q "android.permission.INTERNET" permissions.txt; then
+            echo "::error::Pixel must not request the INTERNET permission."
+            exit 1
+          fi
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
