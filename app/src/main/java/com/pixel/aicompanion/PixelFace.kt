@@ -3,6 +3,7 @@ package com.pixel.aicompanion
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -24,7 +25,8 @@ enum class PixelExpression(val label: String) {
     CONFUSED("Confused"),
     THINKING("Thinking"),
     SLEEPY("Sleepy"),
-    SPEAKING("Speaking")
+    SPEAKING("Speaking"),
+    BORED("Bored")
 }
 
 @Composable
@@ -48,6 +50,41 @@ fun PixelFace(expression: PixelExpression, modifier: Modifier = Modifier) {
         ),
         label = "speakingMouth"
     )
+    // A slow, deliberate scan: left, right, then up and down.
+    // The animation is only used while BORED is selected.
+    val boredScanX by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 5200
+                0f at 0
+                -0.07f at 500
+                -0.07f at 900
+                0.07f at 1500
+                0.07f at 1900
+                0f at 2400
+                0f at 5200
+            }
+        ),
+        label = "boredScanX"
+    )
+    val boredScanY by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 5200
+                0f at 0
+                0f at 2500
+                -0.055f at 3100
+                0.055f at 3900
+                0f at 4600
+                0f at 5200
+            }
+        ),
+        label = "boredScanY"
+    )
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -55,7 +92,9 @@ fun PixelFace(expression: PixelExpression, modifier: Modifier = Modifier) {
         val white = Color.White
         val eyeWidth = w * 0.17f
         val normalEyeHeight = h * 0.28f
-        val eyeHeight = normalEyeHeight * blink.coerceAtLeast(0.06f)
+        val eyeHeight = normalEyeHeight *
+            (if (expression == PixelExpression.BORED) 0.82f else 1f) *
+            blink.coerceAtLeast(0.06f)
         val leftX = w * 0.29f
         val rightX = w * 0.71f
         val eyeY = when (expression) {
@@ -65,12 +104,17 @@ fun PixelFace(expression: PixelExpression, modifier: Modifier = Modifier) {
         }
 
         val pupilSize = eyeWidth * 0.34f
-        val pupilShift = when (expression) {
+        val basePupilShift = when (expression) {
             PixelExpression.CURIOUS -> Offset(w * 0.025f, -h * 0.015f)
             PixelExpression.THINKING -> Offset(w * 0.035f, -h * 0.07f)
             PixelExpression.CONFUSED -> Offset(-w * 0.02f, 0f)
             PixelExpression.SAD -> Offset(0f, h * 0.025f)
             else -> Offset.Zero
+        }
+        val pupilShift = if (expression == PixelExpression.BORED) {
+            Offset(w * boredScanX, h * boredScanY)
+        } else {
+            basePupilShift
         }
         val pupilY = if (expression == PixelExpression.SLEEPY) h * 0.025f else 0f
 
@@ -103,7 +147,7 @@ fun PixelFace(expression: PixelExpression, modifier: Modifier = Modifier) {
                 drawLine(white, Offset(leftX - eyeWidth * 0.5f, browY - h * 0.08f), Offset(leftX + eyeWidth * 0.5f, browY - h * 0.08f), browThickness)
                 drawLine(white, Offset(rightX - eyeWidth * 0.5f, browY - h * 0.08f), Offset(rightX + eyeWidth * 0.5f, browY - h * 0.08f), browThickness)
             }
-            PixelExpression.SLEEPY -> Unit
+            PixelExpression.SLEEPY, PixelExpression.BORED -> Unit
             else -> Unit
         }
 
@@ -140,7 +184,7 @@ fun PixelFace(expression: PixelExpression, modifier: Modifier = Modifier) {
                 val mouthHeight = h * (0.04f + speakingMouth * 0.12f)
                 drawRect(white, Offset(mouthCenterX - mouthHalfWidth, mouthY - mouthHeight / 2), Size(mouthHalfWidth * 2, mouthHeight))
             }
-            PixelExpression.SLEEPY -> {
+            PixelExpression.SLEEPY, PixelExpression.BORED -> {
                 drawLine(white, Offset(mouthCenterX - mouthHalfWidth * 0.65f, mouthY), Offset(mouthCenterX + mouthHalfWidth * 0.65f, mouthY), mouthThickness)
             }
             PixelExpression.CONFUSED -> {
