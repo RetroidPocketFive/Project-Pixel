@@ -41,6 +41,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 
 private const val BOREDOM_TIMEOUT_MS = 30_000L
+private const val RETURN_TO_IDLE_MS = 3_000L
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,9 +86,17 @@ private fun PixelHome() {
     }
 
     LaunchedEffect(interactionState) {
-        if (interactionState == PixelInteractionState.IDLE) {
-            delay(BOREDOM_TIMEOUT_MS)
-            interactionState = PixelInteractionState.BORED
+        when (interactionState) {
+            PixelInteractionState.IDLE -> {
+                delay(BOREDOM_TIMEOUT_MS)
+                interactionState = PixelInteractionState.BORED
+            }
+            PixelInteractionState.RESPONDING,
+            PixelInteractionState.ERROR -> {
+                delay(RETURN_TO_IDLE_MS)
+                interactionState = PixelInteractionState.IDLE
+            }
+            else -> Unit
         }
     }
 
