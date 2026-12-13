@@ -1,8 +1,12 @@
 package com.pixel.aicompanion
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +25,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +34,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 
 private const val BOREDOM_TIMEOUT_MS = 30_000L
@@ -44,11 +51,39 @@ class MainActivity : ComponentActivity() {
 
 @androidx.compose.runtime.Composable
 private fun PixelHome() {
-    // The face is derived from Pixel's activity, not selected independently.
+    val context = LocalContext.current
     var interactionState by remember { mutableStateOf(PixelInteractionState.IDLE) }
+    var transcript by remember { mutableStateOf("") }
+    var voiceMessage by remember { mutableStateOf("Voice recognition stays on-device when an offline speech service is available.") }
 
-    // Any new activity cancels the idle timer. If nothing happens for 30 seconds,
-    // Pixel starts its bored eye-scan; real input events will reset this state later.
+    val voiceInput = remember(context) {
+        PixelVoiceInput(
+            context = context,
+            onStateChanged = { interactionState = it },
+            onPartialResult = { if (it.isNotBlank()) transcript = it },
+            onFinalResult = {
+                transcript = it
+                voiceMessage = "Speech recognised. Pixel is ready for the next stage: understanding your request."
+            },
+            onFailure = { voiceMessage = it }
+        )
+    }
+    DisposableEffect(voiceInput) {
+        onDispose { voiceInput.destroy() }
+    }
+
+    val microphonePermission = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceMessage = "Microphone permission granted. Starting on-device recognition."
+            voiceInput.start()
+        } else {
+            voiceMessage = "Microphone permission was denied. You can still use the face preview."
+            interactionState = PixelInteractionState.IDLE
+        }
+    }
+
     LaunchedEffect(interactionState) {
         if (interactionState == PixelInteractionState.IDLE) {
             delay(BOREDOM_TIMEOUT_MS)
@@ -56,7 +91,6 @@ private fun PixelHome() {
         }
     }
 
-    val expression = interactionState.expression
     val status = interactionState.name.lowercase()
         .replace('_', ' ')
         .replaceFirstChar { it.uppercase() }
@@ -77,19 +111,38 @@ private fun PixelHome() {
                     contentAlignment = Alignment.Center
                 ) {
                     PixelFace(
-                        expression = expression,
+                        expression = interactionState.expression,
                         modifier = Modifier.width(240.dp).height(190.dp)
                     )
                 }
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(16.dp))
             Text("PIXEL", color = Color.White, fontSize = 22.sp)
-            Text(
-                "Status: $status",
-                color = Color.LightGray,
-                fontSize = 13.sp
-            )
-            Spacer(Modifier.height(18.dp))
+            Text("Status: $status", color = Color.LightGray, fontSize = 13.sp)
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        voiceInput.start()
+                    } else {
+                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+            ) {
+                Text("Talk to Pixel", color = Color.White)
+            }
+            Text(voiceMessage, color = Color.LightGray, fontSize = 11.sp)
+            if (transcript.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text("Heard:", color = Color.White, fontSize = 12.sp)
+                Text(transcript, color = Color.White, fontSize = 14.sp)
+            }
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -106,9 +159,9 @@ private fun PixelHome() {
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
-                "Pixel becomes bored after 30 seconds without activity. Select another state to wake it.",
+                "Pixel becomes bored after 30 seconds without activity.",
                 color = Color.LightGray,
                 fontSize = 11.sp
             )
