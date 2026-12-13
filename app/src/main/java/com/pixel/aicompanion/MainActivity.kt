@@ -40,7 +40,12 @@ class MainActivity : ComponentActivity() {
 
 @androidx.compose.runtime.Composable
 private fun PixelHome() {
-    var expression by remember { mutableStateOf(PixelExpression.NEUTRAL) }
+    // The face is now derived from Pixel's activity, not selected independently.
+    var interactionState by remember { mutableStateOf(PixelInteractionState.IDLE) }
+    val expression = interactionState.expression
+    val status = interactionState.name.lowercase()
+        .replace('_', ' ')
+        .replaceFirstChar { it.uppercase() }
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFF202124)) {
         Column(
@@ -66,30 +71,30 @@ private fun PixelHome() {
             Spacer(Modifier.height(22.dp))
             Text("PIXEL", color = Color.White, fontSize = 22.sp)
             Text(
-                "Face expression preview",
+                "Status: $status",
                 color = Color.LightGray,
-                fontSize = 12.sp
+                fontSize = 13.sp
             )
             Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PixelExpression.entries.forEach { option ->
+                PixelInteractionState.entries.forEach { option ->
                     Button(
-                        onClick = { expression = option },
+                        onClick = { interactionState = option },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (expression == option) Color(0xFF777777) else Color(0xFF353535),
+                            containerColor = if (interactionState == option) Color(0xFF777777) else Color(0xFF353535),
                             contentColor = Color.White
                         )
                     ) {
-                        Text(option.label)
+                        Text(option.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() })
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "Choose an expression to test Pixel's face.",
+                "Change Pixel's activity to preview its automatic expression.",
                 color = Color.LightGray,
                 fontSize = 11.sp
             )
