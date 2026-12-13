@@ -7,6 +7,7 @@ class PixelInteractionStateTest {
     @Test
     fun eachInteractionStateSelectsItsExpectedFaceExpression() {
         assertEquals(PixelExpression.NEUTRAL, PixelInteractionState.IDLE.expression)
+        assertEquals(PixelExpression.BORED, PixelInteractionState.BORED.expression)
         assertEquals(PixelExpression.CURIOUS, PixelInteractionState.LISTENING.expression)
         assertEquals(PixelExpression.THINKING, PixelInteractionState.THINKING.expression)
         assertEquals(PixelExpression.SPEAKING, PixelInteractionState.SPEAKING.expression)
