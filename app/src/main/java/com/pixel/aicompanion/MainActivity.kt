@@ -52,6 +52,7 @@ import com.pixel.aicompanion.ai.PixelGenerationRequestFactory
 import com.pixel.aicompanion.ai.MessageRole
 import com.pixel.aicompanion.ai.PixelMessage
 import com.pixel.aicompanion.ai.PixelModelDescriptor
+import com.pixel.aicompanion.llama.LlamaNativeRuntime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -81,6 +82,8 @@ private fun PixelHome() {
     var conversation by remember { mutableStateOf(listOf<String>()) }
     var modelMessage by remember { mutableStateOf("No local model has been imported.") }
     var isImportingModel by remember { mutableStateOf(false) }
+    var importedModelFile by remember { mutableStateOf<File?>(null) }
+    var isLoadingLocalModel by remember { mutableStateOf(false) }
 
     // Temporary development engine. It proves the app-to-engine connection;
     // it is not a real language model and must be replaced before user testing.
@@ -170,7 +173,8 @@ private fun PixelHome() {
                         ?: error("Android could not open the selected file.")
                     GgufModelStore(File(context.filesDir, "models")).importModel(input, name)
                 }
-                modelMessage = "Imported: ${imported.descriptor.displayName}. The file is stored locally. It is not loaded by the AI engine yet."
+                importedModelFile = imported.file
+                modelMessage = "Imported: ${imported.descriptor.displayName}. Select Load model to test native loading."
             } catch (error: Exception) {
                 modelMessage = error.message ?: "Pixel could not import this model."
             } finally {
@@ -299,8 +303,38 @@ private fun PixelHome() {
             ) {
                 Text(if (isImportingModel) "Importing..." else "Import GGUF model", color = Color.White)
             }
+            Button(
+                onClick = {
+                    val file = importedModelFile
+                    if (file != null) {
+                        scope.launch {
+                            isLoadingLocalModel = true
+                            modelMessage = "Loading model with llama.cpp. This can take time and use substantial memory."
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching { LlamaNativeRuntime.loadModel(file, contextSize = 512).getOrThrow() }
+                            }
+                            modelMessage = result.getOrElse { "Native model load failed: ${it.message ?: "unknown error"}" }
+                            isLoadingLocalModel = false
+                        }
+                    }
+                },
+                enabled = importedModelFile != null && !isLoadingLocalModel,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+            ) {
+                Text(if (isLoadingLocalModel) "Loading model..." else "Load model (experimental)", color = Color.White)
+            }
+            Button(
+                onClick = {
+                    scope.launch {
+                        withContext(Dispatchers.IO) { runCatching { LlamaNativeRuntime.unloadModel() } }
+                        modelMessage = "Native model unloaded."
+                    }
+                },
+                enabled = importedModelFile != null && !isLoadingLocalModel,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+            ) { Text("Unload model", color = Color.White) }
             Text(
-                "Importing only checks the GGUF file header. Pixel cannot run this model yet.",
+                "Native loading test only. Pixel cannot generate answers from the model yet. Use a small model on this 4 GB RAM phone.",
                 color = Color.LightGray,
                 fontSize = 10.sp
             )
