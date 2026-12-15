@@ -30,17 +30,26 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          # The action defaults to installing the obsolete "tools" package.
           packages: platform-tools
 
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
 
       - name: Run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
 
-      - name: Build debug APK
+      - name: Build debug APK with native llama.cpp library
         run: gradle --no-daemon :app:assembleDebug
+
+      - name: Verify the native llama.cpp library is packaged
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          unzip -l "$APK" | tee apk-contents.txt
+          if ! grep -q "lib/arm64-v8a/libpixel_llama_jni.so" apk-contents.txt; then
+            echo "::error::The arm64 llama.cpp JNI library is missing from the APK."
+            exit 1
+          fi
 
       - name: Verify the APK has no internet permission
         run: |
