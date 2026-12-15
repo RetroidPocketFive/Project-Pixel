@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ProjectPixel"
 include(":app")
+include(":pixel-llama")
