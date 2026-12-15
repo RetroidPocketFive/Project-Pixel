@@ -52,6 +52,7 @@ object LlamaNativeRuntime {
                 temperature.coerceIn(0f, 1.5f)
             )
         }.mapCatching { answer ->
+            if (answer.startsWith("ERROR: ")) throw IllegalStateException(answer.removePrefix("ERROR: "))
             if (answer.isBlank()) throw IllegalStateException("The model returned an empty answer.")
             answer
         }
