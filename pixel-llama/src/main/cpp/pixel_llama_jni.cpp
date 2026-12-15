@@ -1,6 +1,8 @@
 #include <jni.h>
+#include <algorithm>
 #include <mutex>
 #include <string>
+#include <vector>
 #include "llama.h"
 
 namespace {
@@ -19,6 +21,15 @@ void release_model_locked() {
         g_model = nullptr;
     }
 }
+
+std::string jstring_to_string(JNIEnv * env, jstring value) {
+    if (value == nullptr) return {};
+    const char * chars = env->GetStringUTFChars(value, nullptr);
+    if (chars == nullptr) return {};
+    std::string result(chars);
+    env->ReleaseStringUTFChars(value, chars);
+    return result;
+}
 }
 
 extern "C"
@@ -33,20 +44,12 @@ extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeLoadModel(
         JNIEnv *env, jobject, jstring jmodel_path, jint requested_context) {
-    if (jmodel_path == nullptr) {
-        return env->NewStringUTF("No model path was supplied.");
-    }
-
-    const char *path = env->GetStringUTFChars(jmodel_path, nullptr);
-    if (path == nullptr) {
-        return env->NewStringUTF("Android could not read the model path.");
-    }
-    const std::string model_path(path);
-    env->ReleaseStringUTFChars(jmodel_path, path);
+    if (jmodel_path == nullptr) return env->NewStringUTF("No model path was supplied.");
+    const std::string model_path = jstring_to_string(env, jmodel_path);
+    if (model_path.empty()) return env->NewStringUTF("Android could not read the model path.");
 
     std::lock_guard<std::mutex> lock(g_mutex);
     release_model_locked();
-
     if (!g_backend_initialized) {
         llama_backend_init();
         g_backend_initialized = true;
@@ -54,7 +57,6 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeLoadModel(
 
     llama_model_params model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;
-
     g_model = llama_model_load_from_file(model_path.c_str(), model_params);
     if (g_model == nullptr) {
         return env->NewStringUTF("llama.cpp could not load this GGUF model. Check the file and available memory.");
@@ -68,7 +70,6 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeLoadModel(
     context_params.n_ubatch = 128;
     context_params.n_threads = 2;
     context_params.n_threads_batch = 2;
-
     g_context = llama_init_from_model(g_model, context_params);
     if (g_context == nullptr) {
         release_model_locked();
@@ -78,9 +79,139 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeLoadModel(
     char description[256] = {};
     llama_model_desc(g_model, description, sizeof(description));
     const std::string result = std::string("Loaded model: ") + description +
-        " | context: " + std::to_string(safe_context) +
-        " | CPU mode. Model is loaded; text generation is not connected yet.";
+        " | context: " + std::to_string(safe_context) + " | CPU mode.";
     return env->NewStringUTF(result.c_str());
+}
+
+extern "C"
+JNIEXPORT jstring JNICALL
+Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerate(
+        JNIEnv * env, jobject, jobjectArray jroles, jobjectArray jcontents,
+        jint requested_max_tokens, jfloat temperature) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (g_model == nullptr || g_context == nullptr) {
+        return env->NewStringUTF("No local model is loaded.");
+    }
+    if (jroles == nullptr || jcontents == nullptr) {
+        return env->NewStringUTF("No conversation was supplied.");
+    }
+
+    const jsize count = env->GetArrayLength(jroles);
+    if (count == 0 || count != env->GetArrayLength(jcontents)) {
+        return env->NewStringUTF("The conversation data is invalid.");
+    }
+
+    std::vector<std::string> role_storage;
+    std::vector<std::string> content_storage;
+    role_storage.reserve(static_cast<size_t>(count));
+    content_storage.reserve(static_cast<size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+        auto role = static_cast<jstring>(env->GetObjectArrayElement(jroles, i));
+        auto content = static_cast<jstring>(env->GetObjectArrayElement(jcontents, i));
+        role_storage.push_back(jstring_to_string(env, role));
+        content_storage.push_back(jstring_to_string(env, content));
+        if (role != nullptr) env->DeleteLocalRef(role);
+        if (content != nullptr) env->DeleteLocalRef(content);
+    }
+
+    const char * chat_template = llama_model_chat_template(g_model, nullptr);
+    if (chat_template == nullptr) {
+        return env->NewStringUTF("This model does not provide a chat template. Pixel cannot safely format its conversation.");
+    }
+
+    std::vector<llama_chat_message> chat;
+    chat.reserve(static_cast<size_t>(count));
+    size_t prompt_capacity = 2048;
+    for (jsize i = 0; i < count; ++i) {
+        chat.push_back({role_storage[static_cast<size_t>(i)].c_str(),
+                        content_storage[static_cast<size_t>(i)].c_str()});
+        prompt_capacity += content_storage[static_cast<size_t>(i)].size() * 2;
+    }
+
+    std::vector<char> prompt_buffer(prompt_capacity, '\0');
+    int32_t prompt_length = llama_chat_apply_template(
+        chat_template, chat.data(), chat.size(), true,
+        prompt_buffer.data(), static_cast<int32_t>(prompt_buffer.size()));
+    if (prompt_length < 0) {
+        return env->NewStringUTF("llama.cpp could not format the conversation with this model's chat template.");
+    }
+    if (static_cast<size_t>(prompt_length) >= prompt_buffer.size()) {
+        prompt_buffer.resize(static_cast<size_t>(prompt_length) + 1, '\0');
+        prompt_length = llama_chat_apply_template(
+            chat_template, chat.data(), chat.size(), true,
+            prompt_buffer.data(), static_cast<int32_t>(prompt_buffer.size()));
+        if (prompt_length < 0 || static_cast<size_t>(prompt_length) >= prompt_buffer.size()) {
+            return env->NewStringUTF("The formatted conversation is too large.");
+        }
+    }
+
+    const llama_vocab * vocab = llama_model_get_vocab(g_model);
+    std::vector<llama_token> prompt_tokens(std::max<size_t>(prompt_buffer.size() + 16, 128));
+    int32_t token_count = llama_tokenize(
+        vocab, prompt_buffer.data(), prompt_length,
+        prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), true, true);
+    if (token_count < 0) {
+        prompt_tokens.resize(static_cast<size_t>(-token_count));
+        token_count = llama_tokenize(
+            vocab, prompt_buffer.data(), prompt_length,
+            prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()), true, true);
+    }
+    if (token_count <= 0) {
+        return env->NewStringUTF("Pixel could not convert the conversation into model tokens.");
+    }
+    prompt_tokens.resize(static_cast<size_t>(token_count));
+    const uint32_t context_limit = llama_n_ctx(g_context);
+    if (prompt_tokens.size() + 1 >= context_limit) {
+        return env->NewStringUTF("The conversation is longer than the model context. Start a shorter conversation.");
+    }
+
+    llama_memory_clear(llama_get_memory(g_context), true);
+    llama_batch prompt_batch = llama_batch_get_one(prompt_tokens.data(), token_count);
+    if (llama_decode(g_context, prompt_batch) != 0) {
+        return env->NewStringUTF("llama.cpp could not process the conversation. Try a shorter prompt.");
+    }
+
+    const int32_t max_tokens = std::max(1, std::min(requested_max_tokens, 256));
+    llama_sampler * sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
+    if (sampler == nullptr) return env->NewStringUTF("Pixel could not create a text sampler.");
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_p(0.9f, 1));
+    if (temperature > 0.01f) {
+        llama_sampler_chain_add(sampler, llama_sampler_init_temp(std::min(temperature, 1.5f)));
+        llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+    } else {
+        llama_sampler_chain_add(sampler, llama_sampler_init_greedy());
+    }
+
+    std::string answer;
+    bool decode_failed = false;
+    for (int32_t step = 0; step < max_tokens; ++step) {
+        const llama_token token = llama_sampler_sample(sampler, g_context, -1);
+        if (llama_vocab_is_eog(vocab, token)) break;
+        llama_sampler_accept(sampler, token);
+
+        std::vector<char> piece(256, '\0');
+        int32_t piece_length = llama_token_to_piece(vocab, token, piece.data(),
+                                                     static_cast<int32_t>(piece.size()), 0, false);
+        if (piece_length < 0) {
+            piece.resize(static_cast<size_t>(-piece_length));
+            piece_length = llama_token_to_piece(vocab, token, piece.data(),
+                                                 static_cast<int32_t>(piece.size()), 0, false);
+        }
+        if (piece_length > 0) answer.append(piece.data(), static_cast<size_t>(piece_length));
+
+        if (step + 1 < max_tokens) {
+            llama_batch next_batch = llama_batch_get_one(const_cast<llama_token *>(&token), 1);
+            if (llama_decode(g_context, next_batch) != 0) {
+                decode_failed = true;
+                break;
+            }
+        }
+    }
+    llama_sampler_free(sampler);
+    if (decode_failed) return env->NewStringUTF("Text generation stopped because llama.cpp could not process the next token.");
+    if (answer.empty()) return env->NewStringUTF("The model returned an empty answer. Try a different prompt or model.");
+    return env->NewStringUTF(answer.c_str());
 }
 
 extern "C"
