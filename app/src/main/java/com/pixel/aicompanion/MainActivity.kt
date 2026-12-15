@@ -44,6 +44,7 @@ import com.pixel.aicompanion.ai.EngineOperationResult
 import com.pixel.aicompanion.ai.FakePixelAiEngine
 import com.pixel.aicompanion.ai.GenerationEvent
 import com.pixel.aicompanion.ai.GenerationRequest
+import com.pixel.aicompanion.ai.PixelGenerationRequestFactory
 import com.pixel.aicompanion.ai.MessageRole
 import com.pixel.aicompanion.ai.PixelMessage
 import com.pixel.aicompanion.ai.PixelModelDescriptor
@@ -110,7 +111,7 @@ private fun PixelHome() {
         scope.launch {
             val answer = StringBuilder()
             aiEngine.generate(
-                GenerationRequest(
+                PixelGenerationRequestFactory.create(
                     messages = listOf(PixelMessage(MessageRole.USER, prompt))
                 )
             ).collect { event ->
