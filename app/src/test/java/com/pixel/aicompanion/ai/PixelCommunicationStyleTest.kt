@@ -6,6 +6,21 @@ import org.junit.Test
 
 class PixelCommunicationStyleTest {
     @Test
+    fun generationRequestStartsWithOnePixelSystemMessage() {
+        val request = PixelGenerationRequestFactory.create(
+            listOf(
+                PixelMessage(MessageRole.SYSTEM, "old system message"),
+                PixelMessage(MessageRole.USER, "Hello Pixel")
+            )
+        )
+
+        assertEquals(MessageRole.SYSTEM, request.messages.first().role)
+        assertEquals(PixelCommunicationStyle.STE_SYSTEM_INSTRUCTION, request.messages.first().content)
+        assertEquals(1, request.messages.count { it.role == MessageRole.SYSTEM })
+        assertEquals("Hello Pixel", request.messages.last().content)
+    }
+
+    @Test
     fun createsSystemMessage() {
         val message = PixelCommunicationStyle.systemMessage()
 
