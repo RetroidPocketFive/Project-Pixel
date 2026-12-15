@@ -84,6 +84,7 @@ private fun PixelHome() {
     var isImportingModel by remember { mutableStateOf(false) }
     var importedModelFile by remember { mutableStateOf<File?>(null) }
     var isLoadingLocalModel by remember { mutableStateOf(false) }
+    var nativeModelReady by remember { mutableStateOf(false) }
 
     // Temporary development engine. It proves the app-to-engine connection;
     // it is not a real language model and must be replaced before user testing.
@@ -120,22 +121,55 @@ private fun PixelHome() {
         interactionState = PixelInteractionState.THINKING
 
         scope.launch {
-            val answer = StringBuilder()
-            aiEngine.generate(
-                PixelGenerationRequestFactory.create(
-                    messages = listOf(PixelMessage(MessageRole.USER, prompt))
+            if (nativeModelReady) {
+                voiceMessage = "Pixel is thinking with its local model..."
+                val recentMessages = conversation.takeLast(8).mapNotNull { line ->
+                    when {
+                        line.startsWith("You: ") -> PixelMessage(MessageRole.USER, line.removePrefix("You: "))
+                        line.startsWith("Pixel: ") -> PixelMessage(MessageRole.ASSISTANT, line.removePrefix("Pixel: "))
+                        else -> null
+                    }
+                }
+                val request = PixelGenerationRequestFactory.create(
+                    messages = recentMessages,
+                    maxNewTokens = 128
                 )
-            ).collect { event ->
-                when (event) {
-                    is GenerationEvent.Token -> answer.append(event.text)
-                    is GenerationEvent.Failed -> {
-                        voiceMessage = event.message
+                val result = withContext(Dispatchers.IO) {
+                    LlamaNativeRuntime.generate(
+                        request.messages.map { it.role.name.lowercase() to it.content },
+                        request.maxNewTokens,
+                        request.temperature
+                    )
+                }
+                result.fold(
+                    onSuccess = { answer ->
+                        conversation = conversation + "Pixel: $answer"
+                        voiceMessage = "Answered by the local model. No network connection was used."
+                        interactionState = PixelInteractionState.RESPONDING
+                    },
+                    onFailure = { error ->
+                        voiceMessage = error.message ?: "The local model could not generate an answer."
                         interactionState = PixelInteractionState.ERROR
                     }
-                    GenerationEvent.Completed -> {
-                        conversation = conversation + "Pixel: $answer"
-                        voiceMessage = "Test engine replied. This is a placeholder, not an AI-generated answer."
-                        interactionState = PixelInteractionState.RESPONDING
+                )
+            } else {
+                val answer = StringBuilder()
+                aiEngine.generate(
+                    PixelGenerationRequestFactory.create(
+                        messages = listOf(PixelMessage(MessageRole.USER, prompt))
+                    )
+                ).collect { event ->
+                    when (event) {
+                        is GenerationEvent.Token -> answer.append(event.text)
+                        is GenerationEvent.Failed -> {
+                            voiceMessage = event.message
+                            interactionState = PixelInteractionState.ERROR
+                        }
+                        GenerationEvent.Completed -> {
+                            conversation = conversation + "Pixel: $answer"
+                            voiceMessage = "Test engine replied. This is a placeholder, not an AI-generated answer."
+                            interactionState = PixelInteractionState.RESPONDING
+                        }
                     }
                 }
             }
@@ -314,6 +348,10 @@ private fun PixelHome() {
                                 runCatching { LlamaNativeRuntime.loadModel(file, contextSize = 512).getOrThrow() }
                             }
                             modelMessage = result.getOrElse { "Native model load failed: ${it.message ?: "unknown error"}" }
+                            nativeModelReady = result.isSuccess
+                            if (nativeModelReady) {
+                                voiceMessage = "Local model loaded. Pixel can now generate answers on this device."
+                            }
                             isLoadingLocalModel = false
                         }
                     }
@@ -327,14 +365,15 @@ private fun PixelHome() {
                 onClick = {
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { LlamaNativeRuntime.unloadModel() } }
-                        modelMessage = "Native model unloaded."
+                        nativeModelReady = false
+                        modelMessage = "Native model unloaded. The test engine is active."
                     }
                 },
                 enabled = importedModelFile != null && !isLoadingLocalModel,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
             ) { Text("Unload model", color = Color.White) }
             Text(
-                "Native loading test only. Pixel cannot generate answers from the model yet. Use a small model on this 4 GB RAM phone.",
+                if (nativeModelReady) "Local generation is ready. Responses run on this device; this first version returns each answer after generation." else "Loading only until a model is ready. Use a small model on this 4 GB RAM phone.",
                 color = Color.LightGray,
                 fontSize = 10.sp
             )
