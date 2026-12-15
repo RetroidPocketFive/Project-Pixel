@@ -41,6 +41,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":pixel-llama"))
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
     androidTestImplementation(composeBom)
