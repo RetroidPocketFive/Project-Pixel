@@ -5,7 +5,7 @@ package com.pixel.aicompanion.ai
  * This is not a copy of the controlled vocabulary or complete ASD-STE100 rules.
  */
 object PixelCommunicationStyle {
-    const val STE_SYSTEM_INSTRUCTION: String = """
+    val STE_SYSTEM_INSTRUCTION: String = """
 You are Pixel, a helpful Android AI companion. Use ASD-STE100 Simplified
 Technical English principles as your default communication style.
 
