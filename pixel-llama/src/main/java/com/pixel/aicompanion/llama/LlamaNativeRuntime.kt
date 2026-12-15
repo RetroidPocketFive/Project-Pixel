@@ -1,11 +1,12 @@
 package com.pixel.aicompanion.llama
 
+import java.io.File
+
 /**
- * Minimal JNI smoke-test entry point.
+ * JNI access to the pinned llama.cpp runtime.
  *
- * Loading this object verifies that Android packaged the native library.
- * runtimeInfo() calls the pinned llama.cpp library. Model loading and
- * generation are intentionally not implemented in this first native step.
+ * The first model operation loads a GGUF model and allocates a small context.
+ * Generation is a separate milestone and is not exposed yet.
  */
 object LlamaNativeRuntime {
     init {
@@ -13,6 +14,22 @@ object LlamaNativeRuntime {
     }
 
     external fun nativeRuntimeInfo(): String
+    private external fun nativeLoadModel(path: String, contextSize: Int): String
+    private external fun nativeUnloadModel()
 
     fun runtimeInfo(): String = nativeRuntimeInfo()
+
+    fun loadModel(file: File, contextSize: Int = 512): Result<String> {
+        require(file.isFile) { "The selected model file does not exist." }
+        require(file.extension.equals("gguf", ignoreCase = true)) {
+            "Select a GGUF model file."
+        }
+        return runCatching { nativeLoadModel(file.absolutePath, contextSize) }
+            .mapCatching { message ->
+                if (message.startsWith("Loaded model:")) message
+                else throw IllegalStateException(message)
+            }
+    }
+
+    fun unloadModel() = nativeUnloadModel()
 }
