@@ -2,7 +2,9 @@ package com.pixel.aicompanion
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,15 +46,18 @@ import androidx.core.content.ContextCompat
 import com.pixel.aicompanion.ai.EngineOperationResult
 import com.pixel.aicompanion.ai.FakePixelAiEngine
 import com.pixel.aicompanion.ai.GenerationEvent
-import com.pixel.aicompanion.ai.GenerationRequest
+import com.pixel.aicompanion.ai.GgufModelStore
+import com.pixel.aicompanion.ai.ModelFormat
 import com.pixel.aicompanion.ai.PixelGenerationRequestFactory
 import com.pixel.aicompanion.ai.MessageRole
 import com.pixel.aicompanion.ai.PixelMessage
 import com.pixel.aicompanion.ai.PixelModelDescriptor
-import com.pixel.aicompanion.ai.ModelFormat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 private const val BOREDOM_TIMEOUT_MS = 30_000L
 private const val RETURN_TO_IDLE_MS = 3_000L
@@ -73,6 +79,8 @@ private fun PixelHome() {
     var voiceMessage by remember { mutableStateOf("Voice recognition stays on-device when an offline speech service is available.") }
     var engineReady by remember { mutableStateOf(false) }
     var conversation by remember { mutableStateOf(listOf<String>()) }
+    var modelMessage by remember { mutableStateOf("No local model has been imported.") }
+    var isImportingModel by remember { mutableStateOf(false) }
 
     // Temporary development engine. It proves the app-to-engine connection;
     // it is not a real language model and must be replaced before user testing.
@@ -131,6 +139,52 @@ private fun PixelHome() {
         }
     }
 
+    fun displayNameFor(uri: Uri): String {
+        val cursor = context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val nameIndex = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIndex >= 0) return it.getString(nameIndex)
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/') ?: "selected-model.gguf"
+    }
+
+    fun importSelectedModel(uri: Uri) {
+        scope.launch {
+            isImportingModel = true
+            modelMessage = "Importing model into Pixel's private storage..."
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    val name = displayNameFor(uri)
+                    require(name.endsWith(".gguf", ignoreCase = true)) {
+                        "Select a file with the .gguf extension."
+                    }
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: error("Android could not open the selected file.")
+                    GgufModelStore(File(context.filesDir, "models")).importModel(input, name)
+                }
+                modelMessage = "Imported: ${imported.descriptor.displayName}. The file is stored locally. It is not loaded by the AI engine yet."
+            } catch (error: Exception) {
+                modelMessage = error.message ?: "Pixel could not import this model."
+            } finally {
+                isImportingModel = false
+            }
+        }
+    }
+
+    val modelPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) importSelectedModel(uri)
+    }
+
     val voiceInput = remember(context) {
         PixelVoiceInput(
             context = context,
@@ -177,9 +231,9 @@ private fun PixelHome() {
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFF202124)) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(20.dp),
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Top
         ) {
             Box(
                 modifier = Modifier.width(280.dp).height(350.dp)
@@ -235,6 +289,21 @@ private fun PixelHome() {
             conversation.takeLast(4).forEach { line ->
                 Text(line, color = Color.White, fontSize = 12.sp)
             }
+            Spacer(Modifier.height(12.dp))
+            Text("LOCAL AI MODEL", color = Color.White, fontSize = 14.sp)
+            Text(modelMessage, color = Color.LightGray, fontSize = 11.sp)
+            Button(
+                onClick = { modelPicker.launch(arrayOf("*/*")) },
+                enabled = !isImportingModel,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+            ) {
+                Text(if (isImportingModel) "Importing..." else "Import GGUF model", color = Color.White)
+            }
+            Text(
+                "Importing only checks the GGUF file header. Pixel cannot run this model yet.",
+                color = Color.LightGray,
+                fontSize = 10.sp
+            )
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
