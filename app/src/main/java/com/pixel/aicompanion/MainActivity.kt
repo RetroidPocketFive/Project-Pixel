@@ -95,6 +95,12 @@ private fun PixelHome() {
     var folderFiles by remember { mutableStateOf(emptyList<PixelFolderFile>()) }
     var folderStatus by remember { mutableStateOf("No folder selected.") }
     var folderPreview by remember { mutableStateOf("") }
+    val documentStore = remember(context) { PixelDocumentStore(context) }
+    var pdfSearchQuery by remember { mutableStateOf("") }
+    var pdfQuestion by remember { mutableStateOf("") }
+    var pdfResults by remember { mutableStateOf(emptyList<PixelDocumentSearchResult>()) }
+    var pdfStatus by remember { mutableStateOf("No PDFs indexed yet.") }
+    var isIndexingPdf by remember { mutableStateOf(false) }
 
     // Temporary development engine. It proves the app-to-engine connection;
     // it is not a real language model and must be replaced before user testing.
@@ -202,6 +208,67 @@ private fun PixelHome() {
                     }
                 }
             }
+        }
+    }
+
+    fun indexPdf(file: PixelFolderFile) {
+        scope.launch {
+            isIndexingPdf = true
+            pdfStatus = "Extracting text from ${file.name}..."
+            try {
+                val extraction = withContext(Dispatchers.IO) {
+                    val temporaryPdf = File(context.cacheDir, "pixel-import-${System.currentTimeMillis()}.pdf")
+                    try {
+                        val input = context.contentResolver.openInputStream(file.uri)
+                            ?: error("Android could not open this PDF.")
+                        input.use { source ->
+                            temporaryPdf.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                var totalBytes = 0L
+                                while (true) {
+                                    val count = source.read(buffer)
+                                    if (count < 0) break
+                                    totalBytes += count
+                                    require(totalBytes <= PixelPdfReader.MAX_FILE_BYTES) {
+                                        "This first PDF reader supports files up to 40 MB."
+                                    }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                        PixelPdfReader.extract(context, temporaryPdf)
+                    } finally {
+                        temporaryPdf.delete()
+                    }
+                }
+                val chunkCount = withContext(Dispatchers.IO) {
+                    documentStore.indexPdf(file.name, extraction)
+                }
+                pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters."
+                debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
+            } catch (error: Exception) {
+                pdfStatus = error.message ?: "Pixel could not read this PDF."
+                debugLog.record("ERROR", "pdf_index_failed", "file=${file.name}; ${error.message ?: error.javaClass.simpleName}")
+            } finally {
+                isIndexingPdf = false
+            }
+        }
+    }
+
+    fun searchPdfs() {
+        if (pdfSearchQuery.isBlank()) return
+        scope.launch {
+            pdfStatus = "Searching the local PDF index..."
+            val results = withContext(Dispatchers.IO) {
+                documentStore.search(pdfSearchQuery)
+            }
+            pdfResults = results
+            pdfStatus = if (results.isEmpty()) {
+                "No matching passages. Search uses all words in the query."
+            } else {
+                "Found ${results.size} matching passages in the local index."
+            }
+            debugLog.record("PDF", "search_completed", "query_chars=${pdfSearchQuery.length}; results=${results.size}")
         }
     }
 
@@ -468,23 +535,87 @@ private fun PixelHome() {
             folderFiles.forEach { file ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(file.name, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    Button(onClick = {
-                        runCatching {
-                            folderPreview = folderAccess.readText(file)
-                            folderStatus = "Read ${file.name} (${folderPreview.length} characters)."
-                            debugLog.record("FOLDER", "file_read", "name=${file.name}; chars=${folderPreview.length}")
-                        }.onFailure {
-                            folderStatus = it.message ?: "Could not read this file."
-                            debugLog.record("ERROR", "file_read_failed", it.message ?: "unknown")
-                        }
-                    }) { Text("Read") }
+                    Button(
+                        onClick = {
+                            if (file.name.endsWith(".pdf", ignoreCase = true)) {
+                                indexPdf(file)
+                            } else {
+                                runCatching {
+                                    folderPreview = folderAccess.readText(file)
+                                    folderStatus = "Read ${file.name} (${folderPreview.length} characters)."
+                                    debugLog.record("FOLDER", "file_read", "name=${file.name}; chars=${folderPreview.length}")
+                                }.onFailure {
+                                    folderStatus = it.message ?: "Could not read this file."
+                                    debugLog.record("ERROR", "file_read_failed", it.message ?: "unknown")
+                                }
+                            }
+                        },
+                        enabled = !isIndexingPdf
+                    ) { Text(if (file.name.endsWith(".pdf", ignoreCase = true)) "Index PDF" else "Read") }
                 }
             }
             if (folderPreview.isNotBlank()) {
                 Text(folderPreview.take(1200), color = Color.LightGray, fontSize = 10.sp)
                 Button(onClick = {
-                    submitPrompt("Use this information from the selected folder file to answer. File content:\\n${folderPreview.take(6000)}\\n\\nPlease summarise the information.")
+                    submitPrompt("Use this short excerpt from the selected file to answer. File content:\\n${folderPreview.take(500)}\\n\\nPlease summarise the information.")
                 }) { Text("Ask Pixel to summarise") }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text("PDF LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
+            Text(pdfStatus, color = Color.LightGray, fontSize = 11.sp)
+            OutlinedTextField(
+                value = pdfSearchQuery,
+                onValueChange = { pdfSearchQuery = it },
+                modifier = Modifier.fillMaxSize(),
+                label = { Text("Search indexed PDFs") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color.White,
+                    focusedBorderColor = Color.LightGray,
+                    unfocusedBorderColor = Color.Gray,
+                    focusedLabelColor = Color.LightGray,
+                    unfocusedLabelColor = Color.LightGray,
+                    focusedContainerColor = Color(0xFF303134),
+                    unfocusedContainerColor = Color(0xFF303134)
+                )
+            )
+            Button(onClick = { searchPdfs() }, enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf) {
+                Text("Search PDFs")
+            }
+            OutlinedTextField(
+                value = pdfQuestion,
+                onValueChange = { pdfQuestion = it },
+                modifier = Modifier.fillMaxSize(),
+                label = { Text("Question for Pixel about a result") },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    cursorColor = Color.White,
+                    focusedBorderColor = Color.LightGray,
+                    unfocusedBorderColor = Color.Gray,
+                    focusedLabelColor = Color.LightGray,
+                    unfocusedLabelColor = Color.LightGray,
+                    focusedContainerColor = Color(0xFF303134),
+                    unfocusedContainerColor = Color(0xFF303134)
+                )
+            )
+            pdfResults.forEach { result ->
+                Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                    Text("${result.documentName} — page ${result.pageNumber}", color = Color.White, fontSize = 12.sp)
+                    Text(result.text.take(500), color = Color.LightGray, fontSize = 10.sp)
+                    Button(
+                        onClick = {
+                            val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
+                            submitPrompt(
+                                "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, page ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question"
+                            )
+                        },
+                        enabled = nativeModelReady || engineReady
+                    ) { Text("Ask Pixel about this passage") }
+                }
             }
 
             Spacer(Modifier.height(14.dp))
