@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -99,6 +100,18 @@ private fun PixelHome() {
     // it is not a real language model and must be replaced before user testing.
     val aiEngine = remember { FakePixelAiEngine() }
 
+    LaunchedEffect(Unit) {
+        runCatching {
+            folderFiles = folderAccess.listFiles()
+            if (folderAccess.savedUri() != null) {
+                folderStatus = "Saved folder access active. Found ${folderFiles.size} files."
+            }
+        }.onFailure {
+            folderStatus = "Saved folder access is no longer available. Choose the folder again."
+            debugLog.record("ERROR", "folder_restore_failed", it.message ?: "unknown")
+        }
+    }
+
     LaunchedEffect(aiEngine) {
         val result = aiEngine.load(
             PixelModelDescriptor(
@@ -144,6 +157,8 @@ private fun PixelHome() {
                     messages = recentMessages,
                     maxNewTokens = 128
                 )
+                val generationStartedAt = SystemClock.elapsedRealtime()
+                debugLog.record("MODEL", "generation_started", "messages=${request.messages.size}; context=512; max_output=${request.maxNewTokens}")
                 val result = withContext(Dispatchers.IO) {
                     LlamaNativeRuntime.generate(
                         request.messages.map { it.role.name.lowercase() to it.content },
@@ -153,13 +168,15 @@ private fun PixelHome() {
                 }
                 result.fold(
                     onSuccess = { answer ->
-                        debugLog.record("CHAT", "generation_success", "output_chars=${answer.length}")
+                        val elapsedMs = SystemClock.elapsedRealtime() - generationStartedAt
+                        debugLog.record("MODEL", "generation_completed", "duration_ms=${elapsedMs}; output_chars=${answer.length}")
                         conversation = conversation + "Pixel: $answer"
                         voiceMessage = "Answered by the local model. No network connection was used."
                         interactionState = PixelInteractionState.RESPONDING
                     },
                     onFailure = { error ->
-                        debugLog.record("ERROR", "generation_failed", error.message ?: error.javaClass.simpleName)
+                        val elapsedMs = SystemClock.elapsedRealtime() - generationStartedAt
+                        debugLog.record("ERROR", "generation_failed", "duration_ms=${elapsedMs}; ${error.message ?: error.javaClass.simpleName}")
                         voiceMessage = error.message ?: "The local model could not generate an answer."
                         interactionState = PixelInteractionState.ERROR
                     }
@@ -399,6 +416,7 @@ private fun PixelHome() {
                             }
                             modelMessage = result.getOrElse { "Native model load failed: ${it.message ?: "unknown error"}" }
                             nativeModelReady = result.isSuccess
+                            debugLog.record("MODEL", if (nativeModelReady) "model_loaded" else "model_load_failed", modelMessage)
                             if (nativeModelReady) {
                                 voiceMessage = "Local model loaded. Pixel can now generate answers on this device."
                             }
