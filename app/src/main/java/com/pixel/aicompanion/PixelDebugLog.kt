@@ -17,15 +17,15 @@ class PixelDebugLog(context: Context) {
     @Synchronized fun record(category: String, event: String, detail: String = "") {
         if (!enabled) return
         val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.UK).format(Date())
-        val safe = detail.replace(Regex("[\\r\\n]+"), " ").take(240)
-        file.appendText("$time [$category] $event $safe\\n")
+        val safe = detail.replace(Regex("[\\r\n]+"), " ").take(240)
+        file.appendText("$time [$category] $event $safe\n")
         if (file.length() > 512 * 1024) {
             val lines = file.readLines().takeLast(1500)
-            file.writeText(lines.joinToString("\\n", postfix = "\\n"))
+            file.writeText(lines.joinToString("\n", postfix = "\n"))
         }
     }
 
-    fun recent(): String = if (file.exists()) file.readLines().takeLast(80).joinToString("\\n") else "No diagnostic events yet."
+    fun recent(): String = if (file.exists()) file.readLines().takeLast(80).joinToString("\n") else "No diagnostic events yet."
     fun exportFile(): File = file
     fun clear() { file.delete() }
 }
