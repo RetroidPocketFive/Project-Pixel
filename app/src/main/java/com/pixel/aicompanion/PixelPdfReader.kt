@@ -15,7 +15,8 @@ data class PixelPdfChunk(
 data class PixelPdfExtraction(
     val pageCount: Int,
     val chunks: List<PixelPdfChunk>,
-    val extractedCharacters: Int
+    val extractedCharacters: Int,
+    val pagesWithoutSelectableText: Int
 )
 
 /**
@@ -42,6 +43,7 @@ object PixelPdfReader {
             val stripper = PDFTextStripper()
             val chunks = mutableListOf<PixelPdfChunk>()
             var totalCharacters = 0
+            var pagesWithoutSelectableText = 0
 
             for (page in 1..pageCount) {
                 stripper.startPage = page
@@ -55,9 +57,11 @@ object PixelPdfReader {
                     chunkPage(page, pageText).forEachIndexed { index, text ->
                         chunks += PixelPdfChunk(page, index, text)
                     }
+                } else {
+                    pagesWithoutSelectableText++
                 }
             }
-            return PixelPdfExtraction(pageCount, chunks, totalCharacters)
+            return PixelPdfExtraction(pageCount, chunks, totalCharacters, pagesWithoutSelectableText)
         }
     }
 
