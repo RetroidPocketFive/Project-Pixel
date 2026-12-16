@@ -59,9 +59,17 @@ class PixelFolderAccess(private val context: Context) {
         require(ext in setOf("txt", "md", "markdown", "csv")) { "For this test, Pixel can read TXT, Markdown and CSV files." }
         val input = context.contentResolver.openInputStream(file.uri) ?: error("Android could not open this file.")
         return input.bufferedReader().use { reader ->
-            val text = reader.readText()
-            require(text.length <= 100_000) { "This file is too large for the first folder test (100 KB limit)." }
-            text
+            val result = StringBuilder()
+            val buffer = CharArray(4096)
+            while (true) {
+                val count = reader.read(buffer)
+                if (count < 0) break
+                require(result.length + count <= 100_000) {
+                    "This file is too large for the first folder test (100 KB limit)."
+                }
+                result.append(buffer, 0, count)
+            }
+            result.toString()
         }
     }
 }
