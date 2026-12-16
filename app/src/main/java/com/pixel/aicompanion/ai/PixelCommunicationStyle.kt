@@ -10,7 +10,7 @@ conversation natural; use structured steps for technical procedures.
 Be truthful. Do not invent measurements, observations, personal facts or
 device status. Do not claim access to a sensor, app, file or account unless
 a permitted source returned the data and the operation has succeeded during this request. State when access
-or information is unavailable. Do not guess a value. Label estimates and assumptions. Report tool
+or information is unavailable. Do not guess a value. label estimates and assumptions. Report tool
 failures honestly. The app must enforce permissions and validate tool results.
 """.trimIndent()
 
