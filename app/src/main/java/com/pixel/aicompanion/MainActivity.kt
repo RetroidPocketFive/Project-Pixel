@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -135,7 +136,7 @@ private fun PixelHome() {
         }
     }
 
-    fun submitPrompt(rawPrompt: String) {
+    fun submitPrompt(rawPrompt: String, includeHistory: Boolean = true) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return
         if (!engineReady) {
@@ -152,12 +153,16 @@ private fun PixelHome() {
         scope.launch {
             if (nativeModelReady) {
                 voiceMessage = "Pixel is thinking with its local model..."
-                val recentMessages = conversation.takeLast(8).mapNotNull { line ->
-                    when {
-                        line.startsWith("You: ") -> PixelMessage(MessageRole.USER, line.removePrefix("You: "))
-                        line.startsWith("Pixel: ") -> PixelMessage(MessageRole.ASSISTANT, line.removePrefix("Pixel: "))
-                        else -> null
+                val recentMessages = if (includeHistory) {
+                    conversation.takeLast(8).mapNotNull { line ->
+                        when {
+                            line.startsWith("You: ") -> PixelMessage(MessageRole.USER, line.removePrefix("You: "))
+                            line.startsWith("Pixel: ") -> PixelMessage(MessageRole.ASSISTANT, line.removePrefix("Pixel: "))
+                            else -> null
+                        }
                     }
+                } else {
+                    listOf(PixelMessage(MessageRole.USER, prompt))
                 }
                 val request = PixelGenerationRequestFactory.create(
                     messages = recentMessages,
@@ -213,6 +218,10 @@ private fun PixelHome() {
 
     fun indexPdf(file: PixelFolderFile) {
         scope.launch {
+            if (nativeModelReady) {
+                pdfStatus = "Unload the local model before indexing a PDF. This reduces memory use on this 4 GB phone."
+                return@launch
+            }
             isIndexingPdf = true
             pdfStatus = "Extracting text from ${file.name}..."
             try {
@@ -567,7 +576,7 @@ private fun PixelHome() {
             OutlinedTextField(
                 value = pdfSearchQuery,
                 onValueChange = { pdfSearchQuery = it },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth(),
                 label = { Text("Search indexed PDFs") },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -588,7 +597,7 @@ private fun PixelHome() {
             OutlinedTextField(
                 value = pdfQuestion,
                 onValueChange = { pdfQuestion = it },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth(),
                 label = { Text("Question for Pixel about a result") },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
@@ -602,6 +611,9 @@ private fun PixelHome() {
                     unfocusedContainerColor = Color(0xFF303134)
                 )
             )
+            if (!nativeModelReady) {
+                Text("Load the local model before asking questions about PDF passages. PDF extraction and search work without the model.", color = Color.LightGray, fontSize = 10.sp)
+            }
             pdfResults.forEach { result ->
                 Column(modifier = Modifier.padding(vertical = 6.dp)) {
                     Text("${result.documentName} — page ${result.pageNumber}", color = Color.White, fontSize = 12.sp)
@@ -610,10 +622,11 @@ private fun PixelHome() {
                         onClick = {
                             val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
                             submitPrompt(
-                                "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, page ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question"
+                                "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, page ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question",
+                                includeHistory = false
                             )
                         },
-                        enabled = nativeModelReady || engineReady
+                        enabled = nativeModelReady
                     ) { Text("Ask Pixel about this passage") }
                 }
             }
