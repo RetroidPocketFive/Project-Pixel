@@ -10,7 +10,7 @@ import java.util.Locale
 class PixelDebugLog(context: Context) {
     private val prefs = context.getSharedPreferences("pixel_debug", Context.MODE_PRIVATE)
     private val file = File(context.filesDir, "pixel-diagnostics.log")
-    @Volatile var enabled: Boolean
+    var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
         set(value) { prefs.edit().putBoolean("enabled", value).apply() }
 
