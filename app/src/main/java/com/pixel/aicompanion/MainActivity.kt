@@ -253,7 +253,7 @@ private fun PixelHome() {
                 val chunkCount = withContext(Dispatchers.IO) {
                     documentStore.indexPdf(file.name, extraction)
                 }
-                pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters."
+                pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}."
                 debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
             } catch (error: Exception) {
                 pdfStatus = error.message ?: "Pixel could not read this PDF."
