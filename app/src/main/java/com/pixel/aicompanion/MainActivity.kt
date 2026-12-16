@@ -27,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
@@ -319,7 +320,18 @@ private fun PixelHome() {
                     onValueChange = { draft = it },
                     modifier = Modifier.weight(1f),
                     label = { Text("Message Pixel") },
-                    singleLine = true
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = Color.White,
+                        focusedBorderColor = Color.LightGray,
+                        unfocusedBorderColor = Color.Gray,
+                        focusedLabelColor = Color.LightGray,
+                        unfocusedLabelColor = Color.LightGray,
+                        focusedContainerColor = Color(0xFF303134),
+                        unfocusedContainerColor = Color(0xFF303134)
+                    )
                 )
                 Spacer(Modifier.width(8.dp))
                 Button(onClick = { submitPrompt(draft) }) { Text("Send") }
