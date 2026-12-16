@@ -2,6 +2,7 @@ package com.pixel.aicompanion
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -86,6 +87,13 @@ private fun PixelHome() {
     var importedModelFile by remember { mutableStateOf<File?>(null) }
     var isLoadingLocalModel by remember { mutableStateOf(false) }
     var nativeModelReady by remember { mutableStateOf(false) }
+    val debugLog = remember(context) { PixelDebugLog(context) }
+    var debugEnabled by remember { mutableStateOf(debugLog.enabled) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    val folderAccess = remember(context) { PixelFolderAccess(context) }
+    var folderFiles by remember { mutableStateOf(emptyList<PixelFolderFile>()) }
+    var folderStatus by remember { mutableStateOf("No folder selected.") }
+    var folderPreview by remember { mutableStateOf("") }
 
     // Temporary development engine. It proves the app-to-engine connection;
     // it is not a real language model and must be replaced before user testing.
@@ -118,6 +126,7 @@ private fun PixelHome() {
 
         draft = ""
         transcript = prompt
+        debugLog.record("CHAT", "generation_start", "chars=${prompt.length}; local_model=${nativeModelReady}")
         conversation = conversation + "You: $prompt"
         interactionState = PixelInteractionState.THINKING
 
@@ -144,11 +153,13 @@ private fun PixelHome() {
                 }
                 result.fold(
                     onSuccess = { answer ->
+                        debugLog.record("CHAT", "generation_success", "output_chars=${answer.length}")
                         conversation = conversation + "Pixel: $answer"
                         voiceMessage = "Answered by the local model. No network connection was used."
                         interactionState = PixelInteractionState.RESPONDING
                     },
                     onFailure = { error ->
+                        debugLog.record("ERROR", "generation_failed", error.message ?: error.javaClass.simpleName)
                         voiceMessage = error.message ?: "The local model could not generate an answer."
                         interactionState = PixelInteractionState.ERROR
                     }
@@ -222,6 +233,33 @@ private fun PixelHome() {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) importSelectedModel(uri)
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                folderAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                folderFiles = folderAccess.listFiles()
+                folderStatus = "Folder access granted. Found ${folderFiles.size} files."
+                folderPreview = ""
+                debugLog.record("FOLDER", "permission_granted", "files=${folderFiles.size}")
+            }.onFailure {
+                folderStatus = "Could not access this folder: ${it.message}"
+                debugLog.record("ERROR", "folder_access_failed", it.message ?: "unknown")
+            }
+        }
+    }
+
+    val exportDiagnostics = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { output ->
+                debugLog.exportFile().inputStream().use { it.copyTo(output) }
+            }
+        }
     }
 
     val voiceInput = remember(context) {
@@ -389,6 +427,67 @@ private fun PixelHome() {
                 color = Color.LightGray,
                 fontSize = 10.sp
             )
+            Spacer(Modifier.height(14.dp))
+            Text("FOLDER ACCESS", color = Color.White, fontSize = 14.sp)
+            Text(folderStatus, color = Color.LightGray, fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { folderPicker.launch(folderAccess.savedUri()) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+                ) { Text("Choose folder", color = Color.White) }
+                Button(
+                    onClick = {
+                        folderAccess.revoke()
+                        folderFiles = emptyList()
+                        folderPreview = ""
+                        folderStatus = "Folder access revoked."
+                        debugLog.record("FOLDER", "permission_revoked")
+                    },
+                    enabled = folderAccess.savedUri() != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+                ) { Text("Revoke", color = Color.White) }
+            }
+            folderFiles.forEach { file ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(file.name, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Button(onClick = {
+                        runCatching {
+                            folderPreview = folderAccess.readText(file)
+                            folderStatus = "Read ${file.name} (${folderPreview.length} characters)."
+                            debugLog.record("FOLDER", "file_read", "name=${file.name}; chars=${folderPreview.length}")
+                        }.onFailure {
+                            folderStatus = it.message ?: "Could not read this file."
+                            debugLog.record("ERROR", "file_read_failed", it.message ?: "unknown")
+                        }
+                    }) { Text("Read") }
+                }
+            }
+            if (folderPreview.isNotBlank()) {
+                Text(folderPreview.take(1200), color = Color.LightGray, fontSize = 10.sp)
+                Button(onClick = {
+                    submitPrompt("Use this information from the selected folder file to answer. File content:\\n${folderPreview.take(6000)}\\n\\nPlease summarise the information.")
+                }) { Text("Ask Pixel to summarise") }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Text("DEBUG MODE", color = Color.White, fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (debugEnabled) "Enabled" else "Disabled", color = Color.LightGray, modifier = Modifier.weight(1f))
+                Button(onClick = {
+                    debugEnabled = !debugEnabled
+                    debugLog.enabled = debugEnabled
+                    debugLog.record("DEBUG", if (debugEnabled) "enabled" else "disabled")
+                }) { Text(if (debugEnabled) "Turn off" else "Turn on") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide log" else "View log") }
+                Button(onClick = { exportDiagnostics.launch("pixel-diagnostics.txt") }, enabled = debugEnabled) { Text("Export") }
+                Button(onClick = { debugLog.clear() }) { Text("Clear") }
+            }
+            if (showDiagnostics) {
+                Text(debugLog.recent(), color = Color(0xFFBDBDBD), fontSize = 9.sp)
+            }
+
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
