@@ -29,4 +29,14 @@ class PixelCommunicationStyleTest {
         assertTrue(message.content.contains("Prefer short sentences"))
         assertTrue(message.content.contains("UK English"))
     }
+
+    @Test
+    fun systemInstructionRequiresHonestCapabilityReporting() {
+        val instruction = PixelCommunicationStyle.STE_SYSTEM_INSTRUCTION
+
+        assertTrue(instruction.contains("Do not invent measurements"))
+        assertTrue(instruction.contains("Do not guess a value"))
+        assertTrue(instruction.contains("operation has succeeded"))
+        assertTrue(instruction.contains("label estimates"))
+    }
 }
