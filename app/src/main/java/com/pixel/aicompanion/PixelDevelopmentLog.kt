@@ -30,6 +30,9 @@ class PixelDevelopmentLog(context: Context) {
         outputCharacters: Int = answer?.length ?: 0,
         documentSources: List<String> = emptyList(),
         appHeapUsedMb: Long? = null,
+        contextCapacity: Int? = null,
+        requestMessages: Int? = null,
+        maxNewTokens: Int? = null,
         error: String? = null
     ) {
         if (!enabled) return
@@ -46,6 +49,9 @@ class PixelDevelopmentLog(context: Context) {
             .put("output_chars_per_second", if (durationMs != null && durationMs > 0) outputCharacters * 1000.0 / durationMs else JSONObject.NULL)
             .put("document_sources", documentSources)
             .put("app_heap_used_mb", appHeapUsedMb ?: JSONObject.NULL)
+            .put("context_capacity", contextCapacity ?: JSONObject.NULL)
+            .put("request_message_count", requestMessages ?: JSONObject.NULL)
+            .put("max_new_tokens_requested", maxNewTokens ?: JSONObject.NULL)
             .put("error", error ?: JSONObject.NULL)
         append(row)
     }
