@@ -201,6 +201,7 @@ private fun PixelHome() {
                             model = importedModelFile?.name ?: "loaded GGUF (filename unavailable)",
                             durationMs = elapsedMs,
                             outcome = "success",
+                            interactionId = lastInteractionTime,
                             documentSources = listOfNotNull(documentSource),
                             appHeapUsedMb = usedMemoryMb
                         )
@@ -217,6 +218,7 @@ private fun PixelHome() {
                             model = importedModelFile?.name ?: "loaded GGUF (filename unavailable)",
                             durationMs = elapsedMs,
                             outcome = "failed",
+                            interactionId = lastInteractionTime,
                             documentSources = listOfNotNull(documentSource),
                             error = error.message ?: error.javaClass.simpleName
                         )
