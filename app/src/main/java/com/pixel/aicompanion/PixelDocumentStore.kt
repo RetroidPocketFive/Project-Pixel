@@ -207,6 +207,31 @@ class PixelDocumentStore(context: Context) :
         return results
     }
 
+    /** Export extracted passages as portable Markdown, including original PDF page numbers. */
+    fun exportDocumentMarkdown(documentId: Long): Pair<String, String> {
+        var documentName = "document"
+        val body = StringBuilder()
+        readableDatabase.rawQuery(
+            "SELECT name FROM documents WHERE id = ?",
+            arrayOf(documentId.toString())
+        ).use { cursor ->
+            require(cursor.moveToFirst()) { "Pixel could not find this document." }
+            documentName = cursor.getString(0)
+        }
+        body.append("# ").append(documentName).append("\\n\\n")
+        body.append("Extracted by Project Pixel. Original PDF is unchanged.\\n\\n")
+        readableDatabase.rawQuery(
+            "SELECT page_number, chunk_index, text FROM chunks WHERE document_id = ? ORDER BY page_number, chunk_index",
+            arrayOf(documentId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                body.append("## Page ").append(cursor.getInt(0)).append("\\n\\n")
+                body.append(cursor.getString(2)).append("\\n\\n")
+            }
+        }
+        return documentName to body.toString()
+    }
+
     fun documentCount(): Int {
         readableDatabase.rawQuery("SELECT COUNT(*) FROM documents", null).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getInt(0) else 0
