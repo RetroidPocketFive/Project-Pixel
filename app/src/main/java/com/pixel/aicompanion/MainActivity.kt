@@ -100,6 +100,7 @@ private fun PixelHome() {
     var pdfSearchQuery by remember { mutableStateOf("") }
     var pdfQuestion by remember { mutableStateOf("") }
     var pdfResults by remember { mutableStateOf(emptyList<PixelDocumentSearchResult>()) }
+    var libraryDocuments by remember { mutableStateOf(emptyList<PixelStoredDocument>()) }
     var pdfStatus by remember { mutableStateOf("No PDFs indexed yet.") }
     var isIndexingPdf by remember { mutableStateOf(false) }
 
@@ -110,6 +111,7 @@ private fun PixelHome() {
     LaunchedEffect(Unit) {
         runCatching {
             folderFiles = folderAccess.listFiles()
+            libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
             if (folderAccess.savedUri() != null) {
                 folderStatus = "Saved folder access active. Found ${folderFiles.size} files."
             }
@@ -253,6 +255,7 @@ private fun PixelHome() {
                 val chunkCount = withContext(Dispatchers.IO) {
                     documentStore.indexPdf(file.name, extraction)
                 }
+                libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}."
                 debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
             } catch (error: Exception) {
@@ -272,6 +275,7 @@ private fun PixelHome() {
                 documentStore.search(pdfSearchQuery)
             }
             pdfResults = results
+            libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
             pdfStatus = if (results.isEmpty()) {
                 "No matching passages. Search uses all words in the query."
             } else {
@@ -573,6 +577,40 @@ private fun PixelHome() {
             Spacer(Modifier.height(14.dp))
             Text("PDF LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
             Text(pdfStatus, color = Color.LightGray, fontSize = 11.sp)
+            Text("DOCUMENT LIBRARY (${libraryDocuments.size})", color = Color.White, fontSize = 12.sp)
+            if (libraryDocuments.isEmpty()) {
+                Text("No documents indexed yet.", color = Color.LightGray, fontSize = 10.sp)
+            }
+            libraryDocuments.forEach { document ->
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                    Text(document.name, color = Color.White, fontSize = 12.sp)
+                    Text(
+                        "${document.pageCount} pages • Priority ${document.priority.value} – ${document.priority.label} • Searched ${document.accessCount} times",
+                        color = Color.LightGray,
+                        fontSize = 10.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PixelDataPriority.entries.forEach { priority ->
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) {
+                                            documentStore.setPriority(document.id, priority)
+                                        }
+                                        libraryDocuments = withContext(Dispatchers.IO) {
+                                            documentStore.listDocuments()
+                                        }
+                                    }
+                                },
+                                enabled = !isIndexingPdf,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (document.priority == priority) Color(0xFF777777) else Color(0xFF444444)
+                                )
+                            ) { Text("${priority.value}", color = Color.White) }
+                        }
+                    }
+                }
+            }
             OutlinedTextField(
                 value = pdfSearchQuery,
                 onValueChange = { pdfSearchQuery = it },
