@@ -54,9 +54,7 @@ object PixelPdfReader {
                     .trim()
                 if (pageText.isNotBlank()) {
                     totalCharacters += pageText.length
-                    chunkPage(page, pageText).forEach { chunk ->
-                        chunks += chunk.copy(chunkIndex = chunks.count { it.pageNumber == page })
-                    }
+                    chunks += chunkPage(page, pageText)
                 } else {
                     pagesWithoutSelectableText++
                 }
