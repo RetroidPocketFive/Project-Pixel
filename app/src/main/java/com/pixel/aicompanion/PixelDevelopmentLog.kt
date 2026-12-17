@@ -26,6 +26,7 @@ class PixelDevelopmentLog(context: Context) {
         model: String,
         durationMs: Long?,
         outcome: String,
+        interactionId: String? = null,
         outputCharacters: Int = answer?.length ?: 0,
         documentSources: List<String> = emptyList(),
         appHeapUsedMb: Long? = null,
@@ -35,6 +36,7 @@ class PixelDevelopmentLog(context: Context) {
         val row = JSONObject()
             .put("type", "interaction")
             .put("time", timestamp())
+            .put("interaction_id", interactionId ?: JSONObject.NULL)
             .put("question", question)
             .put("answer", answer ?: JSONObject.NULL)
             .put("model", model)
