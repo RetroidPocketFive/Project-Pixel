@@ -44,3 +44,19 @@ Source: https://github.com/TomRoush/PdfBox-Android
 3. Improve ranking and phrase search, then add document-level filters.
 4. Add DOCX, EPUB, XLSX and PPTX readers as separate format handlers.
 5. Add a token-budgeted retrieval step based on the actual model tokenizer.
+
+
+## Document library and priority metadata
+
+The SQLite document catalogue now stores:
+- Stable document ID, name, page count and import time.
+- User-controlled priority: 1 (Essential), 2 (Regular), or 3 (Archive).
+- Search access count and last-accessed time.
+
+Priority is metadata only in this stage. Setting a document to Archive does not upload, move or delete its text. Search checks higher-priority documents first. The catalogue can be listed without loading all extracted passages into memory.
+
+Schema version 2 adds these fields through a database migration. Existing version 1 document indexes retain their extracted text and receive the default priority 2.
+
+The active SQLite database remains in Android app-private storage. Do not place the live database file in a cloud-synchronised folder. A future backup layer should create a consistent snapshot and write it to a user-selected destination. Cloud archiving should only evict local passages after the remote copy has been verified.
+
+The first version still has no automatic priority changes, cloud upload, background indexing, or safe local eviction. Those require separate implementation and tests.
