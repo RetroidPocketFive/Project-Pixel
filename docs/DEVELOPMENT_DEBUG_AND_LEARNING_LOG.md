@@ -8,7 +8,7 @@ The existing diagnostic log records technical events such as model load, errors,
 ### Development capture
 This is a separate, opt-in mode. When enabled it records:
 - Full question text and the answer returned by the local model.
-- Model filename, success/failure, generation duration and output character count.
+- Model filename, load duration, success/failure, generation duration and output character count.
 - Output characters per second (characters, not tokens).
 - App Java heap usage at the end of a successful generation.
 - Document indexing/search events, search text, matched passage count, document names and page numbers.
@@ -54,5 +54,5 @@ This is evidence of retrieval activity, not proof that the model used the source
 - No automatic redaction of private question/answer content. The explicit opt-in and warning are important.
 - No automatic answer-quality scoring.
 - No native tokens/second, exact context-token counts, time-to-first-token or native memory metrics yet.
-- Model load timing and voice recognition service diagnostics remain in the technical log only.
+- Voice recognition service diagnostics remain in the technical log only.
 - Feedback ratings are associated with the most recently submitted interaction timestamp in this first version.
