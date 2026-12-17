@@ -362,10 +362,26 @@ private fun PixelHome() {
     val voiceInput = remember(context) {
         PixelVoiceInput(
             context = context,
-            onStateChanged = { interactionState = it },
-            onPartialResult = { if (it.isNotBlank()) transcript = it },
-            onFinalResult = { submitPrompt(it) },
-            onFailure = { voiceMessage = it }
+            onStateChanged = {
+                interactionState = it
+                debugLog.record("VOICE", "state_changed", it.name)
+            },
+            onPartialResult = {
+                if (it.isNotBlank()) {
+                    transcript = it
+                    debugLog.record("VOICE", "partial_result", "chars=${it.length}")
+                }
+            },
+            onFinalResult = {
+                transcript = it
+                voiceMessage = "Speech recognised. Sending the text to Pixel..."
+                debugLog.record("VOICE", "final_result", "chars=${it.length}")
+                submitPrompt(it)
+            },
+            onFailure = {
+                voiceMessage = it
+                debugLog.record("ERROR", "voice_recognition_failed", it)
+            }
         )
     }
     DisposableEffect(voiceInput) {
@@ -430,19 +446,27 @@ private fun PixelHome() {
             Spacer(Modifier.height(8.dp))
             Button(
                 onClick = {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                        voiceInput.start()
+                    if (voiceInput.isListening) {
+                        voiceInput.stop()
+                        voiceMessage = "Finishing speech recognition..."
                     } else {
-                        microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            voiceInput.start()
+                        } else {
+                            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
             ) {
-                Text("Talk to Pixel", color = Color.White)
+                Text(
+                    if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel",
+                    color = Color.White
+                )
             }
             Text(voiceMessage, color = Color.LightGray, fontSize = 11.sp)
             if (transcript.isNotBlank()) {
