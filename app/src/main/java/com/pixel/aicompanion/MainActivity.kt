@@ -92,6 +92,10 @@ private fun PixelHome() {
     val debugLog = remember(context) { PixelDebugLog(context) }
     var debugEnabled by remember { mutableStateOf(debugLog.enabled) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    val developmentLog = remember(context) { PixelDevelopmentLog(context) }
+    var developmentEnabled by remember { mutableStateOf(developmentLog.enabled) }
+    var showDevelopmentLog by remember { mutableStateOf(false) }
+    var lastInteractionTime by remember { mutableStateOf("") }
     val folderAccess = remember(context) { PixelFolderAccess(context) }
     var folderFiles by remember { mutableStateOf(emptyList<PixelFolderFile>()) }
     var folderStatus by remember { mutableStateOf("No folder selected.") }
@@ -138,7 +142,7 @@ private fun PixelHome() {
         }
     }
 
-    fun submitPrompt(rawPrompt: String, includeHistory: Boolean = true) {
+    fun submitPrompt(rawPrompt: String, includeHistory: Boolean = true, documentSource: String? = null) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return
         if (!nativeModelReady) {
@@ -157,6 +161,7 @@ private fun PixelHome() {
         debugLog.record("CHAT", "generation_start", "chars=${prompt.length}; local_model=${nativeModelReady}")
         conversation = conversation + "You: $prompt"
         interactionState = PixelInteractionState.THINKING
+        lastInteractionTime = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", java.util.Locale.UK).format(java.util.Date())
 
         scope.launch {
             if (nativeModelReady) {
@@ -189,6 +194,16 @@ private fun PixelHome() {
                     onSuccess = { answer ->
                         val elapsedMs = SystemClock.elapsedRealtime() - generationStartedAt
                         debugLog.record("MODEL", "generation_completed", "duration_ms=${elapsedMs}; output_chars=${answer.length}")
+                        val usedMemoryMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)
+                        developmentLog.interaction(
+                            question = prompt,
+                            answer = answer,
+                            model = importedModelFile?.name ?: "loaded GGUF (filename unavailable)",
+                            durationMs = elapsedMs,
+                            outcome = "success",
+                            documentSources = listOfNotNull(documentSource),
+                            error = "app_heap_used_mb=$usedMemoryMb"
+                        )
                         conversation = conversation + "Pixel: $answer"
                         voiceMessage = "Answered by the local model. No network connection was used."
                         interactionState = PixelInteractionState.RESPONDING
@@ -196,6 +211,15 @@ private fun PixelHome() {
                     onFailure = { error ->
                         val elapsedMs = SystemClock.elapsedRealtime() - generationStartedAt
                         debugLog.record("ERROR", "generation_failed", "duration_ms=${elapsedMs}; ${error.message ?: error.javaClass.simpleName}")
+                        developmentLog.interaction(
+                            question = prompt,
+                            answer = null,
+                            model = importedModelFile?.name ?: "loaded GGUF (filename unavailable)",
+                            durationMs = elapsedMs,
+                            outcome = "failed",
+                            documentSources = listOfNotNull(documentSource),
+                            error = error.message ?: error.javaClass.simpleName
+                        )
                         voiceMessage = error.message ?: "The local model could not generate an answer."
                         interactionState = PixelInteractionState.ERROR
                     }
@@ -279,6 +303,12 @@ private fun PixelHome() {
                 }
                 pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}.$exportStatus"
                 debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
+                developmentLog.documentEvent(
+                    event = "indexed",
+                    document = file.name,
+                    matches = chunkCount,
+                    detail = "pages=${extraction.pageCount}; extracted_characters=${extraction.extractedCharacters}; pages_without_text=${extraction.pagesWithoutSelectableText}"
+                )
             } catch (error: Exception) {
                 pdfStatus = error.message ?: "Pixel could not read this PDF."
                 debugLog.record("ERROR", "pdf_index_failed", "file=${file.name}; ${error.message ?: error.javaClass.simpleName}")
@@ -303,6 +333,13 @@ private fun PixelHome() {
                 "Found ${results.size} matching passages in the local index."
             }
             debugLog.record("PDF", "search_completed", "query_chars=${pdfSearchQuery.length}; results=${results.size}")
+            developmentLog.documentEvent(
+                event = "search",
+                query = pdfSearchQuery,
+                pages = results.map { it.pageNumber }.distinct(),
+                matches = results.size,
+                detail = "documents=${results.map { it.documentName }.distinct().joinToString()}"
+            )
         }
     }
 
@@ -724,7 +761,8 @@ private fun PixelHome() {
                             val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
                             submitPrompt(
                                 "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, page ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question",
-                                includeHistory = false
+                                includeHistory = false,
+                                documentSource = "${result.documentName}, page ${result.pageNumber}"
                             )
                         },
                         enabled = nativeModelReady
@@ -749,6 +787,42 @@ private fun PixelHome() {
             }
             if (showDiagnostics) {
                 Text(debugLog.recent(), color = Color(0xFFBDBDBD), fontSize = 9.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("DEVELOPMENT LOG — PRIVATE QUESTION/ANSWER CAPTURE", color = Color.White, fontSize = 12.sp)
+            Text(
+                "Records full questions, answers, model name, response time, document sources and errors. This can include private text. It stays on this device and is not cloud-synced.",
+                color = Color.LightGray,
+                fontSize = 10.sp
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (developmentEnabled) "Development capture ON" else "Development capture OFF", color = Color.LightGray, modifier = Modifier.weight(1f))
+                Button(onClick = {
+                    developmentEnabled = !developmentEnabled
+                    developmentLog.enabled = developmentEnabled
+                    debugLog.record("DEBUG", if (developmentEnabled) "development_capture_enabled" else "development_capture_disabled")
+                }) { Text(if (developmentEnabled) "Stop capture" else "Start capture") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { showDevelopmentLog = !showDevelopmentLog }) {
+                    Text(if (showDevelopmentLog) "Hide records" else "View records")
+                }
+                Button(onClick = { developmentLog.clear() }) { Text("Clear records") }
+            }
+            if (showDevelopmentLog) {
+                Text(developmentLog.recent(), color = Color(0xFFBDBDBD), fontSize = 9.sp)
+                Text("Performance note: response time and output characters are measured. Tokens/second and exact context-token counts are not yet exposed by the native engine, so Pixel does not estimate them.", color = Color.LightGray, fontSize = 10.sp)
+            }
+            if (developmentEnabled && lastInteractionTime.isNotBlank()) {
+                Text("Rate the latest answer", color = Color.White, fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf("Useful", "Partly right", "Incorrect", "Hallucination", "Misunderstood").forEach { rating ->
+                        Button(onClick = {
+                            developmentLog.feedback(lastInteractionTime, rating)
+                            debugLog.record("FEEDBACK", "answer_rated", rating)
+                        }) { Text(rating, fontSize = 9.sp) }
+                    }
+                }
             }
 
             Spacer(Modifier.height(8.dp))
