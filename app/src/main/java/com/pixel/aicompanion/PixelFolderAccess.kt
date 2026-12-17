@@ -11,7 +11,7 @@ data class PixelFolderFile(val uri: Uri, val name: String, val mimeType: String)
 class PixelFolderAccess(private val context: Context) {
     fun remember(uri: Uri, flags: Int) {
         context.contentResolver.takePersistableUriPermission(
-            uri, flags and (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            uri, flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
         )
         context.getSharedPreferences("pixel_folder", Context.MODE_PRIVATE)
             .edit().putString("tree_uri", uri.toString()).apply()
