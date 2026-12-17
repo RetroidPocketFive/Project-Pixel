@@ -51,6 +51,21 @@ class PixelDevelopmentLog(context: Context) {
     }
 
     @Synchronized
+    fun systemEvent(event: String, model: String? = null, durationMs: Long? = null,
+                    outcome: String? = null, appHeapUsedMb: Long? = null, detail: String? = null) {
+        if (!enabled) return
+        append(JSONObject()
+            .put("type", "system")
+            .put("time", timestamp())
+            .put("event", event)
+            .put("model", model ?: JSONObject.NULL)
+            .put("duration_ms", durationMs ?: JSONObject.NULL)
+            .put("outcome", outcome ?: JSONObject.NULL)
+            .put("app_heap_used_mb", appHeapUsedMb ?: JSONObject.NULL)
+            .put("detail", detail ?: JSONObject.NULL))
+    }
+
+    @Synchronized
     fun documentEvent(event: String, query: String? = null, document: String? = null,
                       pages: List<Int> = emptyList(), matches: Int? = null, detail: String? = null) {
         if (!enabled) return
