@@ -417,6 +417,16 @@ private fun PixelHome() {
         }
     }
 
+    val exportDevelopmentLog = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-ndjson")
+    ) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { output ->
+                developmentLog.exportFile().takeIf { it.exists() }?.inputStream()?.use { it.copyTo(output) }
+            }
+        }
+    }
+
     val voiceInput = remember(context) {
         PixelVoiceInput(
             context = context,
@@ -807,6 +817,7 @@ private fun PixelHome() {
                 Button(onClick = { showDevelopmentLog = !showDevelopmentLog }) {
                     Text(if (showDevelopmentLog) "Hide records" else "View records")
                 }
+                Button(onClick = { exportDevelopmentLog.launch("pixel-development.jsonl") }, enabled = developmentEnabled) { Text("Export") }
                 Button(onClick = { developmentLog.clear() }) { Text("Clear records") }
             }
             if (showDevelopmentLog) {
