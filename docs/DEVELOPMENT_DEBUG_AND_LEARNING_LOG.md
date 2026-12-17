@@ -10,6 +10,7 @@ This is a separate, opt-in mode. When enabled it records:
 - Full question text and the answer returned by the local model.
 - Model filename, load duration, success/failure, generation duration and output character count.
 - Output characters per second (characters, not tokens).
+- Configured context capacity, number of messages in the request and requested maximum output tokens (these are settings, not measured token usage).
 - App Java heap usage at the end of a successful generation.
 - Document indexing/search events, search text, matched passage count, document names and page numbers.
 - Document source/page attached to passage-based questions.
