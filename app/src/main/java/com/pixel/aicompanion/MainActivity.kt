@@ -202,7 +202,7 @@ private fun PixelHome() {
                             durationMs = elapsedMs,
                             outcome = "success",
                             documentSources = listOfNotNull(documentSource),
-                            error = "app_heap_used_mb=$usedMemoryMb"
+                            appHeapUsedMb = usedMemoryMb
                         )
                         conversation = conversation + "Pixel: $answer"
                         voiceMessage = "Answered by the local model. No network connection was used."
