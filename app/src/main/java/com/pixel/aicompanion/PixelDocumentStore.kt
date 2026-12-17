@@ -5,15 +5,43 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
+/** User-controlled storage importance. Lower numbers have higher importance. */
+enum class PixelDataPriority(val value: Int, val label: String) {
+    ESSENTIAL(1, "Essential"),
+    REGULAR(2, "Regular"),
+    ARCHIVE(3, "Archive");
+
+    companion object {
+        fun fromValue(value: Int): PixelDataPriority =
+            entries.firstOrNull { it.value == value } ?: REGULAR
+    }
+}
+
+data class PixelStoredDocument(
+    val id: Long,
+    val name: String,
+    val pageCount: Int,
+    val importedAt: Long,
+    val priority: PixelDataPriority,
+    val accessCount: Long,
+    val lastAccessedAt: Long?
+)
+
 data class PixelDocumentSearchResult(
     val documentName: String,
     val pageNumber: Int,
     val text: String
 )
 
-/** Small app-private SQLite index. It stores extracted text, not the original PDF. */
+/**
+ * Local working database for Pixel's extracted document library.
+ *
+ * The database is deliberately kept in app-private storage. A separate
+ * export/backup layer can copy a consistent database snapshot to a location
+ * selected by the user or to cloud storage.
+ */
 class PixelDocumentStore(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "pixel_documents.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "pixel_documents.db", null, DATABASE_VERSION) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -21,7 +49,10 @@ class PixelDocumentStore(context: Context) :
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 page_count INTEGER NOT NULL,
-                imported_at INTEGER NOT NULL
+                imported_at INTEGER NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 2,
+                access_count INTEGER NOT NULL DEFAULT 0,
+                last_accessed_at INTEGER
             )""".trimIndent()
         )
         db.execSQL(
@@ -35,10 +66,16 @@ class PixelDocumentStore(context: Context) :
             )""".trimIndent()
         )
         db.execSQL("CREATE INDEX chunks_document_page ON chunks(document_id, page_number)")
+        db.execSQL("CREATE INDEX documents_priority ON documents(priority)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Versioned migrations will be added when the document schema changes.
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE documents ADD COLUMN priority INTEGER NOT NULL DEFAULT 2")
+            db.execSQL("ALTER TABLE documents ADD COLUMN access_count INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE documents ADD COLUMN last_accessed_at INTEGER")
+            db.execSQL("CREATE INDEX IF NOT EXISTS documents_priority ON documents(priority)")
+        }
     }
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -46,7 +83,11 @@ class PixelDocumentStore(context: Context) :
         db.setForeignKeyConstraintsEnabled(true)
     }
 
-    fun indexPdf(name: String, extraction: PixelPdfExtraction): Int {
+    fun indexPdf(
+        name: String,
+        extraction: PixelPdfExtraction,
+        priority: PixelDataPriority = PixelDataPriority.REGULAR
+    ): Int {
         require(extraction.chunks.isNotEmpty()) {
             "No selectable text was found. This may be a scanned PDF. OCR is not included yet."
         }
@@ -58,6 +99,9 @@ class PixelDocumentStore(context: Context) :
                 put("name", name)
                 put("page_count", extraction.pageCount)
                 put("imported_at", System.currentTimeMillis())
+                put("priority", priority.value)
+                put("access_count", 0)
+                putNull("last_accessed_at")
             }
             val documentId = db.insertOrThrow("documents", null, values)
             extraction.chunks.forEach { chunk ->
@@ -76,7 +120,43 @@ class PixelDocumentStore(context: Context) :
         }
     }
 
-    /** All search terms must occur in a chunk. Results retain their source page. */
+    /** Return the library catalogue without loading the extracted text. */
+    fun listDocuments(): List<PixelStoredDocument> {
+        val documents = mutableListOf<PixelStoredDocument>()
+        readableDatabase.rawQuery(
+            """SELECT id, name, page_count, imported_at, priority, access_count, last_accessed_at
+               FROM documents ORDER BY priority ASC, name COLLATE NOCASE ASC""".trimIndent(),
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                documents += PixelStoredDocument(
+                    id = cursor.getLong(0),
+                    name = cursor.getString(1),
+                    pageCount = cursor.getInt(2),
+                    importedAt = cursor.getLong(3),
+                    priority = PixelDataPriority.fromValue(cursor.getInt(4)),
+                    accessCount = cursor.getLong(5),
+                    lastAccessedAt = if (cursor.isNull(6)) null else cursor.getLong(6)
+                )
+            }
+        }
+        return documents
+    }
+
+    /** Change a document's priority. This does not move or delete its data. */
+    fun setPriority(documentId: Long, priority: PixelDataPriority) {
+        val values = ContentValues().apply { put("priority", priority.value) }
+        val changed = writableDatabase.update("documents", values, "id = ?", arrayOf(documentId.toString()))
+        require(changed == 1) { "Pixel could not find that document in its library." }
+    }
+
+    /** Remove a document and its extracted passages. The original PDF is not changed. */
+    fun deleteDocument(documentId: Long) {
+        val deleted = writableDatabase.delete("documents", "id = ?", arrayOf(documentId.toString()))
+        require(deleted == 1) { "Pixel could not find that document in its library." }
+    }
+
+    /** All search terms must occur in a passage. Search usage updates the document's access statistics. */
     fun search(query: String, limit: Int = 12): List<PixelDocumentSearchResult> {
         val terms = query.trim().split(Regex("\\s+"))
             .map { it.trim() }
@@ -88,21 +168,40 @@ class PixelDocumentStore(context: Context) :
         val selection = terms.joinToString(" AND ") { "chunks.text LIKE ?" }
         val args = terms.map { "%$it%" }.toTypedArray()
         val results = mutableListOf<PixelDocumentSearchResult>()
+        val matchedDocumentIds = linkedSetOf<Long>()
         readableDatabase.rawQuery(
-            """SELECT documents.name, chunks.page_number, chunks.text
+            """SELECT documents.id, documents.name, chunks.page_number, chunks.text
                FROM chunks
                INNER JOIN documents ON documents.id = chunks.document_id
                WHERE $selection
-               ORDER BY documents.imported_at DESC, chunks.page_number ASC, chunks.chunk_index ASC
+               ORDER BY documents.priority ASC, documents.imported_at DESC,
+                        chunks.page_number ASC, chunks.chunk_index ASC
                LIMIT ${limit.coerceIn(1, 30)}""".trimIndent(),
             args
         ).use { cursor ->
             while (cursor.moveToNext()) {
+                matchedDocumentIds += cursor.getLong(0)
                 results += PixelDocumentSearchResult(
-                    documentName = cursor.getString(0),
-                    pageNumber = cursor.getInt(1),
-                    text = cursor.getString(2)
+                    documentName = cursor.getString(1),
+                    pageNumber = cursor.getInt(2),
+                    text = cursor.getString(3)
                 )
+            }
+        }
+        if (matchedDocumentIds.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                matchedDocumentIds.forEach { id ->
+                    db.execSQL(
+                        "UPDATE documents SET access_count = access_count + 1, last_accessed_at = ? WHERE id = ?",
+                        arrayOf(now, id)
+                    )
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
         }
         return results
@@ -112,5 +211,9 @@ class PixelDocumentStore(context: Context) :
         readableDatabase.rawQuery("SELECT COUNT(*) FROM documents", null).use { cursor ->
             return if (cursor.moveToFirst()) cursor.getInt(0) else 0
         }
+    }
+
+    companion object {
+        private const val DATABASE_VERSION = 2
     }
 }
