@@ -96,6 +96,7 @@ private fun PixelHome() {
     var developmentEnabled by remember { mutableStateOf(developmentLog.enabled) }
     var showDevelopmentLog by remember { mutableStateOf(false) }
     var lastInteractionTime by remember { mutableStateOf("") }
+    var canRateLatestInteraction by remember { mutableStateOf(false) }
     val folderAccess = remember(context) { PixelFolderAccess(context) }
     var folderFiles by remember { mutableStateOf(emptyList<PixelFolderFile>()) }
     var folderStatus by remember { mutableStateOf("No folder selected.") }
@@ -162,6 +163,8 @@ private fun PixelHome() {
         conversation = conversation + "You: $prompt"
         interactionState = PixelInteractionState.THINKING
         lastInteractionTime = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", java.util.Locale.UK).format(java.util.Date())
+        val interactionId = lastInteractionTime
+        canRateLatestInteraction = false
 
         scope.launch {
             if (nativeModelReady) {
@@ -201,10 +204,11 @@ private fun PixelHome() {
                             model = importedModelFile?.name ?: "loaded GGUF (filename unavailable)",
                             durationMs = elapsedMs,
                             outcome = "success",
-                            interactionId = lastInteractionTime,
+                            interactionId = interactionId,
                             documentSources = listOfNotNull(documentSource),
                             appHeapUsedMb = usedMemoryMb
                         )
+                        canRateLatestInteraction = true
                         conversation = conversation + "Pixel: $answer"
                         voiceMessage = "Answered by the local model. No network connection was used."
                         interactionState = PixelInteractionState.RESPONDING
@@ -222,6 +226,7 @@ private fun PixelHome() {
                             documentSources = listOfNotNull(documentSource),
                             error = error.message ?: error.javaClass.simpleName
                         )
+                        canRateLatestInteraction = true
                         voiceMessage = error.message ?: "The local model could not generate an answer."
                         interactionState = PixelInteractionState.ERROR
                     }
@@ -585,12 +590,23 @@ private fun PixelHome() {
                         scope.launch {
                             isLoadingLocalModel = true
                             modelMessage = "Loading model with llama.cpp. This can take time and use substantial memory."
+                            val loadStartedAt = SystemClock.elapsedRealtime()
                             val result = withContext(Dispatchers.IO) {
                                 runCatching { LlamaNativeRuntime.loadModel(file, contextSize = 512).getOrThrow() }
                             }
                             modelMessage = result.getOrElse { "Native model load failed: ${it.message ?: "unknown error"}" }
                             nativeModelReady = result.isSuccess
-                            debugLog.record("MODEL", if (nativeModelReady) "model_loaded" else "model_load_failed", modelMessage)
+                            val loadDurationMs = SystemClock.elapsedRealtime() - loadStartedAt
+                            debugLog.record("MODEL", if (nativeModelReady) "model_loaded" else "model_load_failed", "duration_ms=$loadDurationMs; $modelMessage")
+                            val heapUsedMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)
+                            developmentLog.systemEvent(
+                                event = "model_load",
+                                model = file.name,
+                                durationMs = loadDurationMs,
+                                outcome = if (nativeModelReady) "success" else "failed",
+                                appHeapUsedMb = heapUsedMb,
+                                detail = modelMessage
+                            )
                             if (nativeModelReady) {
                                 voiceMessage = "Local model loaded. Pixel can now generate answers on this device."
                             }
@@ -826,7 +842,7 @@ private fun PixelHome() {
                 Text(developmentLog.recent(), color = Color(0xFFBDBDBD), fontSize = 9.sp)
                 Text("Performance note: response time and output characters are measured. Tokens/second and exact context-token counts are not yet exposed by the native engine, so Pixel does not estimate them.", color = Color.LightGray, fontSize = 10.sp)
             }
-            if (developmentEnabled && lastInteractionTime.isNotBlank()) {
+            if (developmentEnabled && canRateLatestInteraction && lastInteractionTime.isNotBlank()) {
                 Text("Rate the latest answer", color = Color.White, fontSize = 11.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("Useful", "Partly right", "Incorrect", "Hallucination", "Misunderstood").forEach { rating ->
