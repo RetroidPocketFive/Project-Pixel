@@ -28,6 +28,7 @@ class PixelDevelopmentLog(context: Context) {
         outcome: String,
         outputCharacters: Int = answer?.length ?: 0,
         documentSources: List<String> = emptyList(),
+        appHeapUsedMb: Long? = null,
         error: String? = null
     ) {
         if (!enabled) return
@@ -40,7 +41,9 @@ class PixelDevelopmentLog(context: Context) {
             .put("duration_ms", durationMs ?: JSONObject.NULL)
             .put("outcome", outcome)
             .put("output_characters", outputCharacters)
+            .put("output_chars_per_second", if (durationMs != null && durationMs > 0) outputCharacters * 1000.0 / durationMs else JSONObject.NULL)
             .put("document_sources", documentSources)
+            .put("app_heap_used_mb", appHeapUsedMb ?: JSONObject.NULL)
             .put("error", error ?: JSONObject.NULL)
         append(row)
     }
