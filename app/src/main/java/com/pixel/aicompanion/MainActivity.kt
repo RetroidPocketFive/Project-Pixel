@@ -835,7 +835,7 @@ private fun PixelHome() {
                 Button(onClick = { showDevelopmentLog = !showDevelopmentLog }) {
                     Text(if (showDevelopmentLog) "Hide records" else "View records")
                 }
-                Button(onClick = { exportDevelopmentLog.launch("pixel-development.jsonl") }, enabled = developmentEnabled) { Text("Export") }
+                Button(onClick = { exportDevelopmentLog.launch("pixel-development.jsonl") }, enabled = developmentLog.exportFile().exists()) { Text("Export") }
                 Button(onClick = { developmentLog.clear() }) { Text("Clear records") }
             }
             if (showDevelopmentLog) {
@@ -844,7 +844,10 @@ private fun PixelHome() {
             }
             if (developmentEnabled && canRateLatestInteraction && lastInteractionTime.isNotBlank()) {
                 Text("Rate the latest answer", color = Color.White, fontSize = 11.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     listOf("Useful", "Partly right", "Incorrect", "Hallucination", "Misunderstood").forEach { rating ->
                         Button(onClick = {
                             developmentLog.feedback(lastInteractionTime, rating)
