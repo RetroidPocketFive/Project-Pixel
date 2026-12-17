@@ -263,21 +263,19 @@ private fun PixelHome() {
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 val stored = libraryDocuments.firstOrNull { it.name == file.name }
-                val exportResult = if (stored != null) {
-                    withContext(Dispatchers.IO) {
+                val exportStatus = if (stored == null) {
+                    " Internal index saved, but Pixel could not locate its catalogue entry for export."
+                } else {
+                    val exportResult = withContext(Dispatchers.IO) {
                         runCatching {
                             val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
                             folderAccess.writeLibraryMarkdown(file.name, markdown)
                         }
                     }
-                } else {
-                    null
-                }
-                val exportStatus = exportResult?.fold(
-                    onSuccess = { " Saved extracted text to $it." },
-                    onFailure = { " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing." }
-                ) ?: if (stored == null) {
-                    " Internal index saved, but Pixel could not locate its catalogue entry for export."
+                    exportResult.fold(
+                        onSuccess = { " Saved extracted text to $it." },
+                        onFailure = { " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing." }
+                    )
                 }
                 pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}.$exportStatus"
                 debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
