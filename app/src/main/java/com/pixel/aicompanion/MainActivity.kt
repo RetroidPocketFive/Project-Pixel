@@ -141,6 +141,12 @@ private fun PixelHome() {
     fun submitPrompt(rawPrompt: String, includeHistory: Boolean = true) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return
+        if (!nativeModelReady) {
+            voiceMessage = "Load your local GGUF model before asking Pixel questions. PDF search works without the model, but question answering needs local AI."
+            debugLog.record("CHAT", "generation_blocked_model_not_loaded", "chars=${prompt.length}")
+            interactionState = PixelInteractionState.ERROR
+            return
+        }
         if (!engineReady) {
             voiceMessage = "Pixel is still starting. Please try again in a moment."
             return
@@ -256,7 +262,21 @@ private fun PixelHome() {
                     documentStore.indexPdf(file.name, extraction)
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
-                pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}."
+                val stored = libraryDocuments.firstOrNull { it.name == file.name }
+                val exportStatus = if (stored != null) {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
+                            folderAccess.writeLibraryMarkdown(file.name, markdown)
+                        }
+                    }.fold(
+                        onSuccess = { " Saved extracted text to $it." },
+                        onFailure = { " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing." }
+                    )
+                } else {
+                    " Internal index saved, but Pixel could not locate its catalogue entry for export."
+                }
+                pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}.$exportStatus"
                 debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
             } catch (error: Exception) {
                 pdfStatus = error.message ?: "Pixel could not read this PDF."
@@ -337,7 +357,7 @@ private fun PixelHome() {
     ) { uri ->
         if (uri != null) {
             runCatching {
-                folderAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                folderAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 folderFiles = folderAccess.listFiles()
                 folderStatus = "Folder access granted. Found ${folderFiles.size} files."
                 folderPreview = ""
@@ -614,6 +634,24 @@ private fun PixelHome() {
                         fontSize = 10.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    pdfStatus = "Saving extracted text to the selected folder..."
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val (_, markdown) = documentStore.exportDocumentMarkdown(document.id)
+                                            folderAccess.writeLibraryMarkdown(document.name, markdown)
+                                        }
+                                    }
+                                    pdfStatus = result.fold(
+                                        onSuccess = { "Saved extracted text to $it." },
+                                        onFailure = { "Export failed: ${it.message ?: "unknown error"}. Re-select the folder and grant write access." }
+                                    )
+                                }
+                            },
+                            enabled = !isIndexingPdf && folderAccess.savedUri() != null
+                        ) { Text("Export") }
                         PixelDataPriority.entries.forEach { priority ->
                             Button(
                                 onClick = {
