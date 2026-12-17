@@ -263,17 +263,20 @@ private fun PixelHome() {
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 val stored = libraryDocuments.firstOrNull { it.name == file.name }
-                val exportStatus = if (stored != null) {
-                    runCatching {
-                        withContext(Dispatchers.IO) {
+                val exportResult = if (stored != null) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
                             val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
                             folderAccess.writeLibraryMarkdown(file.name, markdown)
                         }
-                    }.fold(
-                        onSuccess = { " Saved extracted text to $it." },
-                        onFailure = { " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing." }
-                    )
+                    }
                 } else {
+                    null
+                }
+                val exportStatus = exportResult?.fold(
+                    onSuccess = { " Saved extracted text to $it." },
+                    onFailure = { " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing." }
+                ) ?: if (stored == null) {
                     " Internal index saved, but Pixel could not locate its catalogue entry for export."
                 }
                 pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}.$exportStatus"
