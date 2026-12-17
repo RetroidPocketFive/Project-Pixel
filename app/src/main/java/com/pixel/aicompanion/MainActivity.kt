@@ -206,7 +206,10 @@ private fun PixelHome() {
                             outcome = "success",
                             interactionId = interactionId,
                             documentSources = listOfNotNull(documentSource),
-                            appHeapUsedMb = usedMemoryMb
+                            appHeapUsedMb = usedMemoryMb,
+                            contextCapacity = 512,
+                            requestMessages = request.messages.size,
+                            maxNewTokens = request.maxNewTokens
                         )
                         canRateLatestInteraction = true
                         conversation = conversation + "Pixel: $answer"
@@ -224,6 +227,9 @@ private fun PixelHome() {
                             outcome = "failed",
                             interactionId = lastInteractionTime,
                             documentSources = listOfNotNull(documentSource),
+                            contextCapacity = 512,
+                            requestMessages = request.messages.size,
+                            maxNewTokens = request.maxNewTokens,
                             error = error.message ?: error.javaClass.simpleName
                         )
                         canRateLatestInteraction = true
