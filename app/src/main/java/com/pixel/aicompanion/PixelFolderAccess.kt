@@ -7,11 +7,11 @@ import android.provider.OpenableColumns
 
 data class PixelFolderFile(val uri: Uri, val name: String, val mimeType: String)
 
-/** Read-only access to the single tree selected by the user through ACTION_OPEN_DOCUMENT_TREE. */
+/** User-selected document tree access. Read and write are limited to this tree. */
 class PixelFolderAccess(private val context: Context) {
     fun remember(uri: Uri, flags: Int) {
         context.contentResolver.takePersistableUriPermission(
-            uri, flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            uri, flags and (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         )
         context.getSharedPreferences("pixel_folder", Context.MODE_PRIVATE)
             .edit().putString("tree_uri", uri.toString()).apply()
@@ -22,9 +22,71 @@ class PixelFolderAccess(private val context: Context) {
 
     fun revoke() {
         savedUri()?.let { uri ->
-            runCatching { context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            runCatching { context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
         }
         context.getSharedPreferences("pixel_folder", Context.MODE_PRIVATE).edit().remove("tree_uri").apply()
+    }
+
+
+    /**
+     * Save an extracted text copy in a Pixel Library subfolder of the selected tree.
+     * The PDF source is never modified. The caller must reselect the folder to grant write access.
+     */
+    fun writeLibraryMarkdown(fileName: String, content: String): String {
+        val tree = savedUri() ?: error("Choose a folder before saving the Pixel Library.")
+        val treeId = DocumentsContract.getTreeDocumentId(tree)
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId)
+        var libraryUri: Uri? = null
+        context.contentResolver.query(
+            childrenUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+            null, null, null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameCol) == "Pixel Library" &&
+                    cursor.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    libraryUri = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idCol))
+                    break
+                }
+            }
+        }
+        if (libraryUri == null) {
+            libraryUri = DocumentsContract.createDocument(
+                context.contentResolver, root, DocumentsContract.Document.MIME_TYPE_DIR, "Pixel Library"
+            ) ?: error("Android could not create the Pixel Library folder. Check write permission.")
+        }
+        val safeBase = fileName.substringBeforeLast('.', fileName)
+            .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100).ifBlank { "document" }
+        val outputName = "$safeBase.md"
+        val libraryChildrenId = DocumentsContract.getDocumentId(libraryUri!!)
+        val libraryChildren = DocumentsContract.buildChildDocumentsUriUsingTree(tree, libraryChildrenId)
+        var existing: Uri? = null
+        context.contentResolver.query(
+            libraryChildren,
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameCol) == outputName) {
+                    existing = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idCol))
+                    break
+                }
+            }
+        }
+        existing?.let { DocumentsContract.deleteDocument(context.contentResolver, it) }
+        val created = DocumentsContract.createDocument(
+            context.contentResolver, libraryUri!!, "text/markdown", outputName
+        ) ?: error("Android could not create $outputName in Pixel Library.")
+        context.contentResolver.openOutputStream(created, "wt")?.bufferedWriter(Charsets.UTF_8)?.use {
+            it.write(content)
+        } ?: error("Android could not write the extracted document.")
+        return "Pixel Library/$outputName"
     }
 
     fun listFiles(): List<PixelFolderFile> {

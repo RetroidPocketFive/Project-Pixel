@@ -92,6 +92,11 @@ private fun PixelHome() {
     val debugLog = remember(context) { PixelDebugLog(context) }
     var debugEnabled by remember { mutableStateOf(debugLog.enabled) }
     var showDiagnostics by remember { mutableStateOf(false) }
+    val developmentLog = remember(context) { PixelDevelopmentLog(context) }
+    var developmentEnabled by remember { mutableStateOf(developmentLog.enabled) }
+    var showDevelopmentLog by remember { mutableStateOf(false) }
+    var lastInteractionTime by remember { mutableStateOf("") }
+    var canRateLatestInteraction by remember { mutableStateOf(false) }
     val folderAccess = remember(context) { PixelFolderAccess(context) }
     var folderFiles by remember { mutableStateOf(emptyList<PixelFolderFile>()) }
     var folderStatus by remember { mutableStateOf("No folder selected.") }
@@ -138,9 +143,15 @@ private fun PixelHome() {
         }
     }
 
-    fun submitPrompt(rawPrompt: String, includeHistory: Boolean = true) {
+    fun submitPrompt(rawPrompt: String, includeHistory: Boolean = true, documentSource: String? = null) {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return
+        if (!nativeModelReady) {
+            voiceMessage = "Load your local GGUF model before asking Pixel questions. Document search works without the model, but question answering needs local AI."
+            debugLog.record("CHAT", "generation_blocked_model_not_loaded", "chars=${prompt.length}")
+            interactionState = PixelInteractionState.ERROR
+            return
+        }
         if (!engineReady) {
             voiceMessage = "Pixel is still starting. Please try again in a moment."
             return
@@ -151,6 +162,9 @@ private fun PixelHome() {
         debugLog.record("CHAT", "generation_start", "chars=${prompt.length}; local_model=${nativeModelReady}")
         conversation = conversation + "You: $prompt"
         interactionState = PixelInteractionState.THINKING
+        lastInteractionTime = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS", java.util.Locale.UK).format(java.util.Date())
+        val interactionId = lastInteractionTime
+        canRateLatestInteraction = false
 
         scope.launch {
             if (nativeModelReady) {
@@ -183,6 +197,21 @@ private fun PixelHome() {
                     onSuccess = { answer ->
                         val elapsedMs = SystemClock.elapsedRealtime() - generationStartedAt
                         debugLog.record("MODEL", "generation_completed", "duration_ms=${elapsedMs}; output_chars=${answer.length}")
+                        val usedMemoryMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)
+                        developmentLog.interaction(
+                            question = prompt,
+                            answer = answer,
+                            model = importedModelFile?.name ?: "loaded GGUF (filename unavailable)",
+                            durationMs = elapsedMs,
+                            outcome = "success",
+                            interactionId = interactionId,
+                            documentSources = listOfNotNull(documentSource),
+                            appHeapUsedMb = usedMemoryMb,
+                            contextCapacity = 512,
+                            requestMessages = request.messages.size,
+                            maxNewTokens = request.maxNewTokens
+                        )
+                        canRateLatestInteraction = true
                         conversation = conversation + "Pixel: $answer"
                         voiceMessage = "Answered by the local model. No network connection was used."
                         interactionState = PixelInteractionState.RESPONDING
@@ -190,6 +219,20 @@ private fun PixelHome() {
                     onFailure = { error ->
                         val elapsedMs = SystemClock.elapsedRealtime() - generationStartedAt
                         debugLog.record("ERROR", "generation_failed", "duration_ms=${elapsedMs}; ${error.message ?: error.javaClass.simpleName}")
+                        developmentLog.interaction(
+                            question = prompt,
+                            answer = null,
+                            model = importedModelFile?.name ?: "loaded GGUF (filename unavailable)",
+                            durationMs = elapsedMs,
+                            outcome = "failed",
+                            interactionId = lastInteractionTime,
+                            documentSources = listOfNotNull(documentSource),
+                            contextCapacity = 512,
+                            requestMessages = request.messages.size,
+                            maxNewTokens = request.maxNewTokens,
+                            error = error.message ?: error.javaClass.simpleName
+                        )
+                        canRateLatestInteraction = true
                         voiceMessage = error.message ?: "The local model could not generate an answer."
                         interactionState = PixelInteractionState.ERROR
                     }
@@ -256,8 +299,29 @@ private fun PixelHome() {
                     documentStore.indexPdf(file.name, extraction)
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
-                pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}."
+                val stored = libraryDocuments.firstOrNull { it.name == file.name }
+                val exportStatus = if (stored == null) {
+                    " Internal index saved, but Pixel could not locate its catalogue entry for export."
+                } else {
+                    val exportResult = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
+                            folderAccess.writeLibraryMarkdown(file.name, markdown)
+                        }
+                    }
+                    exportResult.fold(
+                        onSuccess = { " Saved extracted text to $it." },
+                        onFailure = { " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing." }
+                    )
+                }
+                pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}.$exportStatus"
                 debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
+                developmentLog.documentEvent(
+                    event = "indexed",
+                    document = file.name,
+                    matches = chunkCount,
+                    detail = "pages=${extraction.pageCount}; extracted_characters=${extraction.extractedCharacters}; pages_without_text=${extraction.pagesWithoutSelectableText}"
+                )
             } catch (error: Exception) {
                 pdfStatus = error.message ?: "Pixel could not read this PDF."
                 debugLog.record("ERROR", "pdf_index_failed", "file=${file.name}; ${error.message ?: error.javaClass.simpleName}")
@@ -267,10 +331,86 @@ private fun PixelHome() {
         }
     }
 
+    fun indexEpub(file: PixelFolderFile) {
+        scope.launch {
+            if (nativeModelReady) {
+                pdfStatus = "Unload the local model before indexing an EPUB. This reduces memory use on this 4 GB phone."
+                return@launch
+            }
+            isIndexingPdf = true
+            pdfStatus = "Extracting chapters from ${file.name}..."
+            try {
+                val extraction = withContext(Dispatchers.IO) {
+                    val temporaryEpub = File(context.cacheDir, "pixel-import-${System.currentTimeMillis()}.epub")
+                    try {
+                        val input = context.contentResolver.openInputStream(file.uri)
+                            ?: error("Android could not open this EPUB.")
+                        input.use { source ->
+                            temporaryEpub.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                var totalBytes = 0L
+                                while (true) {
+                                    val count = source.read(buffer)
+                                    if (count < 0) break
+                                    totalBytes += count
+                                    require(totalBytes <= PixelEpubReader.MAX_FILE_BYTES) {
+                                        "This first EPUB reader supports files up to 30 MB."
+                                    }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                        PixelEpubReader.extract(temporaryEpub)
+                    } finally {
+                        temporaryEpub.delete()
+                    }
+                }
+                val adapted = PixelPdfExtraction(
+                    pageCount = extraction.chapterCount,
+                    chunks = extraction.chunks,
+                    extractedCharacters = extraction.extractedCharacters,
+                    pagesWithoutSelectableText = 0
+                )
+                val chunkCount = withContext(Dispatchers.IO) {
+                    documentStore.indexPdf(file.name, adapted)
+                }
+                libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
+                val stored = libraryDocuments.firstOrNull { it.name == file.name }
+                val exportStatus = if (stored == null) {
+                    " Internal index saved, but Pixel could not locate its catalogue entry for export."
+                } else {
+                    val exportResult = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
+                            folderAccess.writeLibraryMarkdown(file.name, markdown)
+                        }
+                    }
+                    exportResult.fold(
+                        onSuccess = { " Saved extracted text to $it." },
+                        onFailure = { " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing." }
+                    )
+                }
+                pdfStatus = "Indexed EPUB ${file.name}: ${extraction.chapterCount} chapters, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Title: ${extraction.title}. Author: ${extraction.author.ifBlank { "not supplied" }}.$exportStatus"
+                debugLog.record("EPUB", "indexed", "chapters=${extraction.chapterCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
+                developmentLog.documentEvent(
+                    event = "epub_indexed",
+                    document = file.name,
+                    matches = chunkCount,
+                    detail = "chapters=${extraction.chapterCount}; title=${extraction.title}; extracted_characters=${extraction.extractedCharacters}"
+                )
+            } catch (error: Exception) {
+                pdfStatus = error.message ?: "Pixel could not read this EPUB."
+                debugLog.record("ERROR", "epub_index_failed", "file=${file.name}; ${error.message ?: error.javaClass.simpleName}")
+            } finally {
+                isIndexingPdf = false
+            }
+        }
+    }
+
     fun searchPdfs() {
         if (pdfSearchQuery.isBlank()) return
         scope.launch {
-            pdfStatus = "Searching the local PDF index..."
+            pdfStatus = "Searching the local document library..."
             val results = withContext(Dispatchers.IO) {
                 documentStore.search(pdfSearchQuery)
             }
@@ -282,6 +422,13 @@ private fun PixelHome() {
                 "Found ${results.size} matching passages in the local index."
             }
             debugLog.record("PDF", "search_completed", "query_chars=${pdfSearchQuery.length}; results=${results.size}")
+            developmentLog.documentEvent(
+                event = "search",
+                query = pdfSearchQuery,
+                pages = results.map { it.pageNumber }.distinct(),
+                matches = results.size,
+                detail = "documents=${results.map { it.documentName }.distinct().joinToString()}"
+            )
         }
     }
 
@@ -337,7 +484,7 @@ private fun PixelHome() {
     ) { uri ->
         if (uri != null) {
             runCatching {
-                folderAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                folderAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 folderFiles = folderAccess.listFiles()
                 folderStatus = "Folder access granted. Found ${folderFiles.size} files."
                 folderPreview = ""
@@ -355,6 +502,16 @@ private fun PixelHome() {
         if (uri != null) runCatching {
             context.contentResolver.openOutputStream(uri)?.use { output ->
                 debugLog.exportFile().inputStream().use { it.copyTo(output) }
+            }
+        }
+    }
+
+    val exportDevelopmentLog = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-ndjson")
+    ) { uri ->
+        if (uri != null) runCatching {
+            context.contentResolver.openOutputStream(uri)?.use { output ->
+                developmentLog.exportFile().takeIf { it.exists() }?.inputStream()?.use { it.copyTo(output) }
             }
         }
     }
@@ -515,12 +672,23 @@ private fun PixelHome() {
                         scope.launch {
                             isLoadingLocalModel = true
                             modelMessage = "Loading model with llama.cpp. This can take time and use substantial memory."
+                            val loadStartedAt = SystemClock.elapsedRealtime()
                             val result = withContext(Dispatchers.IO) {
                                 runCatching { LlamaNativeRuntime.loadModel(file, contextSize = 512).getOrThrow() }
                             }
                             modelMessage = result.getOrElse { "Native model load failed: ${it.message ?: "unknown error"}" }
                             nativeModelReady = result.isSuccess
-                            debugLog.record("MODEL", if (nativeModelReady) "model_loaded" else "model_load_failed", modelMessage)
+                            val loadDurationMs = SystemClock.elapsedRealtime() - loadStartedAt
+                            debugLog.record("MODEL", if (nativeModelReady) "model_loaded" else "model_load_failed", "duration_ms=$loadDurationMs; $modelMessage")
+                            val heapUsedMb = (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / (1024 * 1024)
+                            developmentLog.systemEvent(
+                                event = "model_load",
+                                model = file.name,
+                                durationMs = loadDurationMs,
+                                outcome = if (nativeModelReady) "success" else "failed",
+                                appHeapUsedMb = heapUsedMb,
+                                detail = modelMessage
+                            )
                             if (nativeModelReady) {
                                 voiceMessage = "Local model loaded. Pixel can now generate answers on this device."
                             }
@@ -574,10 +742,10 @@ private fun PixelHome() {
                     Text(file.name, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
                     Button(
                         onClick = {
-                            if (file.name.endsWith(".pdf", ignoreCase = true)) {
-                                indexPdf(file)
-                            } else {
-                                runCatching {
+                            when {
+                                file.name.endsWith(".pdf", ignoreCase = true) -> indexPdf(file)
+                                file.name.endsWith(".epub", ignoreCase = true) -> indexEpub(file)
+                                else -> runCatching {
                                     folderPreview = folderAccess.readText(file)
                                     folderStatus = "Read ${file.name} (${folderPreview.length} characters)."
                                     debugLog.record("FOLDER", "file_read", "name=${file.name}; chars=${folderPreview.length}")
@@ -588,7 +756,15 @@ private fun PixelHome() {
                             }
                         },
                         enabled = !isIndexingPdf
-                    ) { Text(if (file.name.endsWith(".pdf", ignoreCase = true)) "Index PDF" else "Read") }
+                    ) {
+                        Text(
+                            when {
+                                file.name.endsWith(".pdf", ignoreCase = true) -> "Index PDF"
+                                file.name.endsWith(".epub", ignoreCase = true) -> "Index EPUB"
+                                else -> "Read"
+                            }
+                        )
+                    }
                 }
             }
             if (folderPreview.isNotBlank()) {
@@ -599,7 +775,7 @@ private fun PixelHome() {
             }
 
             Spacer(Modifier.height(14.dp))
-            Text("PDF LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
+            Text("PIXEL DOCUMENT LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
             Text(pdfStatus, color = Color.LightGray, fontSize = 11.sp)
             Text("DOCUMENT LIBRARY (${libraryDocuments.size})", color = Color.White, fontSize = 12.sp)
             if (libraryDocuments.isEmpty()) {
@@ -609,11 +785,29 @@ private fun PixelHome() {
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                     Text(document.name, color = Color.White, fontSize = 12.sp)
                     Text(
-                        "${document.pageCount} pages • Priority ${document.priority.value} – ${document.priority.label} • Searched ${document.accessCount} times",
+                        "${if (document.name.endsWith(".epub", ignoreCase = true)) "${document.pageCount} chapters" else "${document.pageCount} pages"} • Priority ${document.priority.value} – ${document.priority.label} • Searched ${document.accessCount} times",
                         color = Color.LightGray,
                         fontSize = 10.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    pdfStatus = "Saving extracted text to the selected folder..."
+                                    val result = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val (_, markdown) = documentStore.exportDocumentMarkdown(document.id)
+                                            folderAccess.writeLibraryMarkdown(document.name, markdown)
+                                        }
+                                    }
+                                    pdfStatus = result.fold(
+                                        onSuccess = { "Saved extracted text to $it." },
+                                        onFailure = { "Export failed: ${it.message ?: "unknown error"}. Re-select the folder and grant write access." }
+                                    )
+                                }
+                            },
+                            enabled = !isIndexingPdf && folderAccess.savedUri() != null
+                        ) { Text("Export") }
                         PixelDataPriority.entries.forEach { priority ->
                             Button(
                                 onClick = {
@@ -639,7 +833,7 @@ private fun PixelHome() {
                 value = pdfSearchQuery,
                 onValueChange = { pdfSearchQuery = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Search indexed PDFs") },
+                label = { Text("Search indexed documents") },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
@@ -654,7 +848,7 @@ private fun PixelHome() {
                 )
             )
             Button(onClick = { searchPdfs() }, enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf) {
-                Text("Search PDFs")
+                Text("Search library")
             }
             OutlinedTextField(
                 value = pdfQuestion,
@@ -674,18 +868,24 @@ private fun PixelHome() {
                 )
             )
             if (!nativeModelReady) {
-                Text("Load the local model before asking questions about PDF passages. PDF extraction and search work without the model.", color = Color.LightGray, fontSize = 10.sp)
+                Text("Load the local model before asking questions about document passages. Import and search work without the model.", color = Color.LightGray, fontSize = 10.sp)
             }
             pdfResults.forEach { result ->
                 Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                    Text("${result.documentName} — page ${result.pageNumber}", color = Color.White, fontSize = 12.sp)
+                    Text(
+                        "${result.documentName} — ${if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"} ${result.pageNumber}",
+                        color = Color.White,
+                        fontSize = 12.sp
+                    )
                     Text(result.text.take(500), color = Color.LightGray, fontSize = 10.sp)
                     Button(
                         onClick = {
                             val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
+                            val locationType = if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"
                             submitPrompt(
-                                "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, page ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question",
-                                includeHistory = false
+                                "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, $locationType ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question",
+                                includeHistory = false,
+                                documentSource = "${result.documentName}, $locationType ${result.pageNumber}"
                             )
                         },
                         enabled = nativeModelReady
@@ -710,6 +910,46 @@ private fun PixelHome() {
             }
             if (showDiagnostics) {
                 Text(debugLog.recent(), color = Color(0xFFBDBDBD), fontSize = 9.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("DEVELOPMENT LOG — PRIVATE QUESTION/ANSWER CAPTURE", color = Color.White, fontSize = 12.sp)
+            Text(
+                "Records full questions, answers, model name, response time, document sources and errors. This can include private text. It stays on this device and is not cloud-synced.",
+                color = Color.LightGray,
+                fontSize = 10.sp
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (developmentEnabled) "Development capture ON" else "Development capture OFF", color = Color.LightGray, modifier = Modifier.weight(1f))
+                Button(onClick = {
+                    developmentEnabled = !developmentEnabled
+                    developmentLog.enabled = developmentEnabled
+                    debugLog.record("DEBUG", if (developmentEnabled) "development_capture_enabled" else "development_capture_disabled")
+                }) { Text(if (developmentEnabled) "Stop capture" else "Start capture") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(onClick = { showDevelopmentLog = !showDevelopmentLog }) {
+                    Text(if (showDevelopmentLog) "Hide records" else "View records")
+                }
+                Button(onClick = { exportDevelopmentLog.launch("pixel-development.jsonl") }, enabled = developmentLog.exportFile().exists()) { Text("Export") }
+                Button(onClick = { developmentLog.clear() }) { Text("Clear records") }
+            }
+            if (showDevelopmentLog) {
+                Text(developmentLog.recent(), color = Color(0xFFBDBDBD), fontSize = 9.sp)
+                Text("Performance note: response time and output characters are measured. Tokens/second and exact context-token counts are not yet exposed by the native engine, so Pixel does not estimate them.", color = Color.LightGray, fontSize = 10.sp)
+            }
+            if (developmentEnabled && canRateLatestInteraction && lastInteractionTime.isNotBlank()) {
+                Text("Rate the latest answer", color = Color.White, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("Useful", "Partly right", "Incorrect", "Hallucination", "Misunderstood").forEach { rating ->
+                        Button(onClick = {
+                            developmentLog.feedback(lastInteractionTime, rating)
+                            debugLog.record("FEEDBACK", "answer_rated", rating)
+                        }) { Text(rating, fontSize = 9.sp) }
+                    }
+                }
             }
 
             Spacer(Modifier.height(8.dp))
