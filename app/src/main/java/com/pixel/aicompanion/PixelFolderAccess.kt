@@ -8,23 +8,23 @@ import android.provider.OpenableColumns
 data class PixelFolderFile(val uri: Uri, val name: String, val mimeType: String)
 
 /** User-selected document tree access. Read and write are limited to this tree. */
-class PixelFolderAccess(private val context: Context) {
+class PixelFolderAccess(val context: Context, private val preferenceName: String = "pixel_folder") {
     fun remember(uri: Uri, flags: Int) {
         context.contentResolver.takePersistableUriPermission(
             uri, flags and (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         )
-        context.getSharedPreferences("pixel_folder", Context.MODE_PRIVATE)
+        context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
             .edit().putString("tree_uri", uri.toString()).apply()
     }
 
-    fun savedUri(): Uri? = context.getSharedPreferences("pixel_folder", Context.MODE_PRIVATE)
+    fun savedUri(): Uri? = context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE)
         .getString("tree_uri", null)?.let(Uri::parse)
 
     fun revoke() {
         savedUri()?.let { uri ->
             runCatching { context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
         }
-        context.getSharedPreferences("pixel_folder", Context.MODE_PRIVATE).edit().remove("tree_uri").apply()
+        context.getSharedPreferences(preferenceName, Context.MODE_PRIVATE).edit().remove("tree_uri").apply()
     }
 
 
