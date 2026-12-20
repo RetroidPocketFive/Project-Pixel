@@ -896,7 +896,7 @@ private fun PixelHome() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = { saveLibraryDatabaseBackup() },
-                    enabled = libraryAccess.savedUri() != null && !isSavingLibraryBackup && !isIndexingPdf
+                    enabled = libraryAccess.savedUri() != null && !isSavingLibraryBackup && !isRestoringLibraryBackup && !isIndexingPdf
                 ) { Text(if (isSavingLibraryBackup) "Saving database..." else "Save SQLite backup") }
             }
             Button(
@@ -958,7 +958,7 @@ private fun PixelHome() {
                                         }
                                     }
                                 },
-                                enabled = !isIndexingPdf,
+                                enabled = !isIndexingPdf && !isRestoringLibraryBackup,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (document.priority == priority) Color(0xFF777777) else Color(0xFF444444)
                                 )
@@ -985,7 +985,7 @@ private fun PixelHome() {
                     unfocusedContainerColor = Color(0xFF303134)
                 )
             )
-            Button(onClick = { searchPdfs() }, enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf) {
+            Button(onClick = { searchPdfs() }, enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup) {
                 Text("Search library")
             }
             OutlinedTextField(
