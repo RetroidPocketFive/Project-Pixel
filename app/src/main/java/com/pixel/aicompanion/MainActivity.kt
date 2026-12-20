@@ -107,6 +107,8 @@ private fun PixelHome() {
     var pdfResults by remember { mutableStateOf(emptyList<PixelDocumentSearchResult>()) }
     var libraryDocuments by remember { mutableStateOf(emptyList<PixelStoredDocument>()) }
     var pdfStatus by remember { mutableStateOf("No PDFs indexed yet.") }
+    var libraryBackupStatus by remember { mutableStateOf("SQLite backup has not been saved yet.") }
+    var isSavingLibraryBackup by remember { mutableStateOf(false) }
     var isIndexingPdf by remember { mutableStateOf(false) }
 
     // Temporary development engine. It proves the app-to-engine connection;
@@ -296,7 +298,7 @@ private fun PixelHome() {
                     }
                 }
                 val chunkCount = withContext(Dispatchers.IO) {
-                    documentStore.indexPdf(file.name, extraction)
+                    documentStore.indexPdf(file.name, extraction, sourceUri = file.uri.toString())
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 val stored = libraryDocuments.firstOrNull { it.name == file.name }
@@ -372,7 +374,7 @@ private fun PixelHome() {
                     pagesWithoutSelectableText = 0
                 )
                 val chunkCount = withContext(Dispatchers.IO) {
-                    documentStore.indexPdf(file.name, adapted)
+                    documentStore.indexPdf(file.name, adapted, sourceUri = file.uri.toString(), title = extraction.title, author = extraction.author)
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 val stored = libraryDocuments.firstOrNull { it.name == file.name }
@@ -404,6 +406,29 @@ private fun PixelHome() {
             } finally {
                 isIndexingPdf = false
             }
+        }
+    }
+
+    fun saveLibraryDatabaseBackup() {
+        scope.launch {
+            if (folderAccess.savedUri() == null) {
+                libraryBackupStatus = "Choose a writable folder first."
+                return@launch
+            }
+            isSavingLibraryBackup = true
+            libraryBackupStatus = "Creating a consistent SQLite backup..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val pipe = java.io.ByteArrayOutputStream()
+                    documentStore.exportDatabaseSnapshot(pipe)
+                    folderAccess.writeLibraryDatabase(pipe.toByteArray().inputStream())
+                }
+            }
+            libraryBackupStatus = result.fold(
+                onSuccess = { "Database backup saved to $it." },
+                onFailure = { "Backup failed: ${it.message ?: "unknown error"}. Check folder write permission and free space." }
+            )
+            isSavingLibraryBackup = false
         }
     }
 
@@ -776,6 +801,18 @@ private fun PixelHome() {
 
             Spacer(Modifier.height(14.dp))
             Text("PIXEL DOCUMENT LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
+            Text(
+                "Active SQLite database: app-private working copy. A portable SQLite backup can be saved to the folder selected above.",
+                color = Color.LightGray,
+                fontSize = 10.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { saveLibraryDatabaseBackup() },
+                    enabled = folderAccess.savedUri() != null && !isSavingLibraryBackup && !isIndexingPdf
+                ) { Text(if (isSavingLibraryBackup) "Saving database..." else "Save SQLite backup") }
+            }
+            Text(libraryBackupStatus, color = Color.LightGray, fontSize = 10.sp)
             Text(pdfStatus, color = Color.LightGray, fontSize = 11.sp)
             Text("DOCUMENT LIBRARY (${libraryDocuments.size})", color = Color.White, fontSize = 12.sp)
             if (libraryDocuments.isEmpty()) {
@@ -784,6 +821,15 @@ private fun PixelHome() {
             libraryDocuments.forEach { document ->
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                     Text(document.name, color = Color.White, fontSize = 12.sp)
+                    val extractedDate = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.UK)
+                        .format(java.util.Date(document.extractedAt))
+                    Text(
+                        "Extracted: $extractedDate • Format: ${document.sourceFormat.uppercase()}" +
+                            (document.title?.takeIf { it.isNotBlank() }?.let { " • Title: $it" } ?: "") +
+                            (document.author?.takeIf { it.isNotBlank() }?.let { " • Author: $it" } ?: ""),
+                        color = Color.LightGray,
+                        fontSize = 10.sp
+                    )
                     Text(
                         "${if (document.name.endsWith(".epub", ignoreCase = true)) "${document.pageCount} chapters" else "${document.pageCount} pages"} • Priority ${document.priority.value} – ${document.priority.label} • Searched ${document.accessCount} times",
                         color = Color.LightGray,

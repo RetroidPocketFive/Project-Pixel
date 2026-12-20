@@ -135,3 +135,68 @@ class PixelFolderAccess(private val context: Context) {
         }
     }
 }
+
+
+/** Save a consistent SQLite backup in the selected folder's Pixel Library directory. */
+fun PixelFolderAccess.writeLibraryDatabase(input: java.io.InputStream): String {
+    val tree = savedUri() ?: error("Choose a folder before saving the Pixel database.")
+    val treeId = DocumentsContract.getTreeDocumentId(tree)
+    val root = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId)
+    var libraryUri: Uri? = null
+    context.contentResolver.query(
+        childrenUri,
+        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+        null, null, null
+    )?.use { cursor ->
+        val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+        while (cursor.moveToNext()) {
+            if (cursor.getString(nameCol) == "Pixel Library" &&
+                cursor.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                libraryUri = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idCol))
+                break
+            }
+        }
+    }
+    if (libraryUri == null) {
+        libraryUri = DocumentsContract.createDocument(
+            context.contentResolver, root, DocumentsContract.Document.MIME_TYPE_DIR, "Pixel Library"
+        ) ?: error("Android could not create the Pixel Library folder. Check write permission.")
+    }
+    val outputName = "Pixel_Master.db"
+    val libraryChildrenId = DocumentsContract.getDocumentId(libraryUri!!)
+    val libraryChildren = DocumentsContract.buildChildDocumentsUriUsingTree(tree, libraryChildrenId)
+    var existing: Uri? = null
+    context.contentResolver.query(
+        libraryChildren,
+        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+        null, null, null
+    )?.use { cursor ->
+        val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        while (cursor.moveToNext()) {
+            if (cursor.getString(nameCol) == outputName) {
+                existing = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idCol))
+                break
+            }
+        }
+    }
+    existing?.let { DocumentsContract.deleteDocument(context.contentResolver, it) }
+    val created = DocumentsContract.createDocument(
+        context.contentResolver, libraryUri!!, "application/vnd.sqlite3", outputName
+    ) ?: error("Android could not create $outputName in Pixel Library.")
+    try {
+        context.contentResolver.openOutputStream(created, "w")?.use { output ->
+            input.copyTo(output)
+            output.flush()
+        } ?: error("Android could not write the SQLite backup.")
+    } catch (error: Exception) {
+        runCatching { DocumentsContract.deleteDocument(context.contentResolver, created) }
+        throw error
+    } finally {
+        input.close()
+    }
+    return "Pixel Library/$outputName"
+}
