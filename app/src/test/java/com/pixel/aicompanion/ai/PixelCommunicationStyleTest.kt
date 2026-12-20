@@ -34,6 +34,7 @@ class PixelCommunicationStyleTest {
     fun systemInstructionRequiresHonestCapabilityReporting() {
         val instruction = PixelCommunicationStyle.STE_SYSTEM_INSTRUCTION
 
+        assertTrue(instruction.length < 1200)
         assertTrue(instruction.contains("Do not invent measurements"))
         assertTrue(instruction.contains("Do not guess a value"))
         assertTrue(instruction.contains("operation has succeeded"))

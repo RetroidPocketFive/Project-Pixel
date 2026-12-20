@@ -161,8 +161,11 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerate(
     }
     prompt_tokens.resize(static_cast<size_t>(token_count));
     const uint32_t context_limit = llama_n_ctx(g_context);
-    if (prompt_tokens.size() + 1 >= context_limit) {
-        return env->NewStringUTF("ERROR: The conversation is longer than the model context. Start a shorter conversation.");
+    // Reserve room for generation. The previous check only reserved one token,
+    // which allowed generation to run beyond the context after a valid prompt.
+    constexpr size_t generation_safety_margin = 8;
+    if (prompt_tokens.size() + generation_safety_margin >= context_limit) {
+        return env->NewStringUTF("ERROR: The instructions and conversation use the full model context. Reduce the prompt or load a model with a larger context.");
     }
 
     llama_memory_clear(llama_get_memory(g_context), true);
@@ -175,7 +178,11 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerate(
         }
     }
 
-    const int32_t max_tokens = std::max(1, std::min(requested_max_tokens, 256));
+    const size_t available_tokens = context_limit - prompt_tokens.size() - generation_safety_margin;
+    const int32_t max_tokens = static_cast<int32_t>(
+        std::max<size_t>(1, std::min<size_t>(
+            static_cast<size_t>(std::max(1, std::min(requested_max_tokens, 256))),
+            available_tokens)));
     llama_sampler * sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     if (sampler == nullptr) return env->NewStringUTF("ERROR: Pixel could not create a text sampler.");
     llama_sampler_chain_add(sampler, llama_sampler_init_top_k(40));

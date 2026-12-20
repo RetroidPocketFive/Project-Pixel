@@ -42,6 +42,7 @@ android {
 
 dependencies {
     implementation(project(":pixel-llama"))
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
