@@ -111,6 +111,9 @@ private fun PixelHome() {
     var libraryBackupStatus by remember { mutableStateOf("SQLite backup has not been saved yet.") }
     var libraryLocationStatus by remember { mutableStateOf("No database backup folder selected.") }
     var isSavingLibraryBackup by remember { mutableStateOf(false) }
+    var isRestoringLibraryBackup by remember { mutableStateOf(false) }
+    var showRestoreConfirmation by remember { mutableStateOf(false) }
+    var selectedRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var isIndexingPdf by remember { mutableStateOf(false) }
 
     // Temporary development engine. It proves the app-to-engine connection;
@@ -437,6 +440,33 @@ private fun PixelHome() {
         }
     }
 
+    fun restoreLibraryDatabase(uri: Uri) {
+        scope.launch {
+            isRestoringLibraryBackup = true
+            libraryBackupStatus = "Validating and restoring the selected backup..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: error("Android could not open the selected backup.")
+                    input.use { documentStore.restoreDatabase(it) }
+                    documentStore.listDocuments()
+                }
+            }
+            result.fold(
+                onSuccess = { restored ->
+                    libraryDocuments = restored
+                    pdfResults = emptyList()
+                    libraryBackupStatus = "Restore complete. " + restored.size + " documents are now in Pixel's library."
+                    pdfStatus = "Library restored from the selected backup."
+                },
+                onFailure = {
+                    libraryBackupStatus = "Restore failed: " + (it.message ?: "unknown error") + ". The existing library was kept."
+                }
+            )
+            isRestoringLibraryBackup = false
+        }
+    }
+
     fun searchPdfs() {
         if (pdfSearchQuery.isBlank()) return
         scope.launch {
@@ -546,6 +576,15 @@ private fun PixelHome() {
         }
     }
 
+    val libraryRestorePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            selectedRestoreUri = uri
+            showRestoreConfirmation = true
+        }
+    }
+
     val libraryFolderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -618,6 +657,31 @@ private fun PixelHome() {
     val status = interactionState.name.lowercase()
         .replace('_', ' ')
         .replaceFirstChar { it.uppercase() }
+
+    if (showRestoreConfirmation) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                showRestoreConfirmation = false
+                selectedRestoreUri = null
+            },
+            title = { Text("Restore Pixel Library?") },
+            text = { Text("This replaces the current document library with the selected backup. Pixel checks the SQLite integrity and database version first. Continue only if this is the backup you want.") },
+            confirmButton = {
+                Button(onClick = {
+                    val uri = selectedRestoreUri
+                    showRestoreConfirmation = false
+                    selectedRestoreUri = null
+                    if (uri != null) restoreLibraryDatabase(uri)
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                Button(onClick = {
+                    showRestoreConfirmation = false
+                    selectedRestoreUri = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFF202124)) {
         Column(
@@ -835,6 +899,11 @@ private fun PixelHome() {
                     enabled = libraryAccess.savedUri() != null && !isSavingLibraryBackup && !isIndexingPdf
                 ) { Text(if (isSavingLibraryBackup) "Saving database..." else "Save SQLite backup") }
             }
+            Button(
+                onClick = { libraryRestorePicker.launch(arrayOf("*/*")) },
+                enabled = !isSavingLibraryBackup && !isRestoringLibraryBackup && !isIndexingPdf
+            ) { Text("Restore database backup") }
+            Text("Restore replaces the current Pixel Library. Pixel validates the backup first and keeps a rollback copy until the replacement is installed.", color = Color.LightGray, fontSize = 10.sp)
             Text(libraryBackupStatus, color = Color.LightGray, fontSize = 10.sp)
             Text(pdfStatus, color = Color.LightGray, fontSize = 11.sp)
             Text("DOCUMENT LIBRARY (${libraryDocuments.size})", color = Color.White, fontSize = 12.sp)
