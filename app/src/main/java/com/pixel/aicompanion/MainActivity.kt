@@ -416,8 +416,8 @@ private fun PixelHome() {
 
     fun saveLibraryDatabaseBackup() {
         scope.launch {
-            if (folderAccess.savedUri() == null) {
-                libraryBackupStatus = "Choose a writable folder first."
+            if (libraryAccess.savedUri() == null) {
+                libraryBackupStatus = "Choose a writable database backup folder first."
                 return@launch
             }
             isSavingLibraryBackup = true
