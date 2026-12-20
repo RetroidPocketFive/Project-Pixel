@@ -219,13 +219,14 @@ class PixelDocumentStore(context: Context) :
             documentName = cursor.getString(0)
         }
         body.append("# ").append(documentName).append("\n\n")
-        body.append("Extracted by Project Pixel. Original PDF is unchanged.\n\n")
+        body.append("Extracted by Project Pixel. Original source document is unchanged.\n\n")
         readableDatabase.rawQuery(
             "SELECT page_number, chunk_index, text FROM chunks WHERE document_id = ? ORDER BY page_number, chunk_index",
             arrayOf(documentId.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                body.append("## Page ").append(cursor.getInt(0)).append("\n\n")
+                val sectionLabel = if (documentName.endsWith(".epub", ignoreCase = true)) "Chapter" else "Page"
+                body.append("## ").append(sectionLabel).append(" ").append(cursor.getInt(0)).append("\n\n")
                 body.append(cursor.getString(2)).append("\n\n")
             }
         }
