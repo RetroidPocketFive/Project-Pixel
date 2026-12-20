@@ -311,9 +311,8 @@ class PixelDocumentStore(context: Context) :
         val parent = databaseFile.parentFile ?: error("Pixel could not locate its database folder.")
         check(parent.exists() || parent.mkdirs()) { "Pixel could not prepare its database folder." }
         val incoming = java.io.File(parent, "$DATABASE_NAME.restore.tmp")
-        val rollback = java.io.File(parent, "$DATABASE_NAME.before-restore")
+        val rollback = java.io.File(parent, "$DATABASE_NAME.before-restore-${System.currentTimeMillis()}")
         incoming.delete()
-        rollback.delete()
         input.buffered().use { source ->
             incoming.outputStream().buffered().use { target -> source.copyTo(target) }
         }
