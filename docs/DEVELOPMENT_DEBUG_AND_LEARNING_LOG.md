@@ -57,3 +57,13 @@ This is evidence of retrieval activity, not proof that the model used the source
 - No native tokens/second, exact context-token counts, time-to-first-token or native memory metrics yet.
 - Voice recognition service diagnostics remain in the technical log only.
 - Feedback ratings are associated with the most recently submitted interaction timestamp in this first version.
+
+
+## EPUB document support (offline)
+- EPUB files are read locally from the user-selected folder. No network access or cloud conversion is used.
+- Pixel reads the EPUB container, package metadata, manifest and reading-order spine. It extracts XHTML chapter text in book order.
+- Book title and author are reported during import. Search passages retain the chapter number; exported Markdown uses chapter headings.
+- The original EPUB remains unchanged. Extracted passages use the existing Pixel SQLite library, importance levels and `Pixel Library/*.md` export.
+- Initial limits: EPUB file up to 30 MB, up to 500 readable chapters, and up to 15 million extracted characters. The reader skips non-XHTML spine items and empty chapters.
+- DRM-protected books, encrypted content, image-only pages and complex embedded media are not converted. DRM removal is not attempted.
+- Indexing requires the local model to be unloaded to reduce memory pressure on the current handset.
