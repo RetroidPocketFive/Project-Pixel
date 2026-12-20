@@ -286,16 +286,86 @@ class PixelDocumentStore(context: Context) :
      */
     fun exportDatabaseSnapshot(output: OutputStream) {
         val db = writableDatabase
-        db.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { cursor ->
-            if (cursor.moveToFirst() && cursor.getInt(0) != 0) {
-                error("Pixel could not checkpoint the library database. Try again.")
+        db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { cursor ->
+            if (cursor.moveToFirst()) {
+                val busy = cursor.getInt(0)
+                val logFrames = cursor.getInt(1)
+                val checkpointedFrames = cursor.getInt(2)
+                check(busy == 0 && logFrames <= checkpointedFrames) {
+                    "Pixel could not checkpoint every database change. Close other library activity and try again."
+                }
             }
         }
         close()
         val databaseFile = appContext.getDatabasePath(DATABASE_NAME)
-        require(databaseFile.exists()) { "Pixel's library database does not exist yet." }
+        require(databaseFile.exists() && databaseFile.length() > 0L) {
+            "Pixel's library database does not exist or is empty."
+        }
         databaseFile.inputStream().buffered().use { input -> input.copyTo(output) }
         output.flush()
+    }
+
+    /** Restore only after validating a temporary copy. Keep the current database for rollback. */
+    fun restoreDatabase(input: java.io.InputStream) {
+        val databaseFile = appContext.getDatabasePath(DATABASE_NAME)
+        val parent = databaseFile.parentFile ?: error("Pixel could not locate its database folder.")
+        check(parent.exists() || parent.mkdirs()) { "Pixel could not prepare its database folder." }
+        val incoming = java.io.File(parent, "$DATABASE_NAME.restore.tmp")
+        val rollback = java.io.File(parent, "$DATABASE_NAME.before-restore")
+        incoming.delete()
+        rollback.delete()
+        input.buffered().use { source ->
+            incoming.outputStream().buffered().use { target -> source.copyTo(target) }
+        }
+        require(incoming.exists() && incoming.length() > 0L) { "The selected backup is empty." }
+        try {
+            validateBackup(incoming)
+            close()
+            java.io.File(parent, "$DATABASE_NAME-wal").delete()
+            java.io.File(parent, "$DATABASE_NAME-shm").delete()
+            if (databaseFile.exists()) {
+                check(databaseFile.renameTo(rollback)) {
+                    "Pixel could not protect the current database. No data was replaced."
+                }
+            }
+            if (!incoming.renameTo(databaseFile)) {
+                if (rollback.exists()) rollback.renameTo(databaseFile)
+                error("Pixel could not install the restored database. The previous database was preserved where possible.")
+            }
+            rollback.delete()
+        } catch (error: Exception) {
+            incoming.delete()
+            if (!databaseFile.exists() && rollback.exists()) rollback.renameTo(databaseFile)
+            throw error
+        }
+    }
+
+    private fun validateBackup(file: java.io.File) {
+        val candidate = SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        candidate.use { db ->
+            require(db.version == DATABASE_VERSION) {
+                "This backup uses database version " + db.version + ". Pixel requires version " + DATABASE_VERSION + "."
+            }
+            db.rawQuery("PRAGMA integrity_check", null).use { cursor ->
+                require(cursor.moveToFirst() && cursor.getString(0).equals("ok", ignoreCase = true)) {
+                    "The selected backup failed SQLite integrity validation."
+                }
+            }
+            val tables = mutableSetOf<String>()
+            db.rawQuery("SELECT name FROM sqlite_master WHERE type='table'", null).use { cursor ->
+                while (cursor.moveToNext()) tables += cursor.getString(0)
+            }
+            require(tables.containsAll(setOf("documents", "chunks"))) {
+                "The selected file is not a Project Pixel Library database."
+            }
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(documents)", null).use { cursor ->
+                while (cursor.moveToNext()) columns += cursor.getString(1)
+            }
+            require(columns.containsAll(setOf("id", "name", "page_count", "priority", "extracted_at", "source_format"))) {
+                "The selected database is missing required Pixel Library fields."
+            }
+        }
     }
 
     companion object {
