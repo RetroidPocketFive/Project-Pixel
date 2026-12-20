@@ -419,9 +419,9 @@ private fun PixelHome() {
             libraryBackupStatus = "Creating a consistent SQLite backup..."
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val pipe = java.io.ByteArrayOutputStream()
-                    documentStore.exportDatabaseSnapshot(pipe)
-                    folderAccess.writeLibraryDatabase(pipe.toByteArray().inputStream())
+                    folderAccess.writeLibraryDatabase { output ->
+                        documentStore.exportDatabaseSnapshot(output)
+                    }
                 }
             }
             libraryBackupStatus = result.fold(

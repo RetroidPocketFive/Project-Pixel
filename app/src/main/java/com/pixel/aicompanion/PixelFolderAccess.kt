@@ -138,7 +138,7 @@ class PixelFolderAccess(private val context: Context) {
 
 
 /** Save a consistent SQLite backup in the selected folder's Pixel Library directory. */
-fun PixelFolderAccess.writeLibraryDatabase(input: java.io.InputStream): String {
+fun PixelFolderAccess.writeLibraryDatabase(writeDatabase: (java.io.OutputStream) -> Unit): String {
     val tree = savedUri() ?: error("Choose a folder before saving the Pixel database.")
     val treeId = DocumentsContract.getTreeDocumentId(tree)
     val root = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
@@ -189,14 +189,12 @@ fun PixelFolderAccess.writeLibraryDatabase(input: java.io.InputStream): String {
     ) ?: error("Android could not create $outputName in Pixel Library.")
     try {
         context.contentResolver.openOutputStream(created, "w")?.use { output ->
-            input.copyTo(output)
+            writeDatabase(output)
             output.flush()
         } ?: error("Android could not write the SQLite backup.")
     } catch (error: Exception) {
         runCatching { DocumentsContract.deleteDocument(context.contentResolver, created) }
         throw error
-    } finally {
-        input.close()
     }
     return "Pixel Library/$outputName"
 }
