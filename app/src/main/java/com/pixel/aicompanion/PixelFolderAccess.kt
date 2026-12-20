@@ -163,7 +163,7 @@ fun PixelFolderAccess.writeLibraryDatabase(writeDatabase: (java.io.OutputStream)
             ?: error("Android could not create the Pixel Library folder. Check write permission.")
     }
     val stamp = System.currentTimeMillis()
-    val temporaryName = "Pixel_Master_$stamp.db.tmp"
+    val temporaryName = "Pixel_Master_$stamp.db"
     val temporary = DocumentsContract.createDocument(context.contentResolver, libraryUri!!, "application/vnd.sqlite3", temporaryName)
         ?: error("Android could not create a temporary database backup.")
     try {
@@ -172,7 +172,7 @@ fun PixelFolderAccess.writeLibraryDatabase(writeDatabase: (java.io.OutputStream)
             output.flush()
         } ?: error("Android could not write the SQLite backup.")
         context.contentResolver.openFileDescriptor(temporary, "r")?.use { descriptor ->
-            require(descriptor.statSize > 0L) { "The completed backup file is empty." }
+            require(descriptor.statSize != 0L) { "The completed backup file is empty." }
         } ?: error("Pixel could not verify the completed backup file.")
 
         val libraryId = DocumentsContract.getDocumentId(libraryUri!!)
@@ -197,8 +197,8 @@ fun PixelFolderAccess.writeLibraryDatabase(writeDatabase: (java.io.OutputStream)
             if (previous != null) {
                 val promoted = runCatching { DocumentsContract.renameDocument(context.contentResolver, temporary, "Pixel_Master.db") }.getOrNull()
                 if (promoted != null) return "Pixel Library/Pixel_Master.db (previous backup retained as $previousName)"
-                runCatching { DocumentsContract.renameDocument(context.contentResolver, previous, "Pixel_Master.db") }
-                return "Pixel Library/$temporaryName (previous master retained)"
+                val restored = runCatching { DocumentsContract.renameDocument(context.contentResolver, previous, "Pixel_Master.db") }.getOrNull()
+                return if (restored != null) "Pixel Library/$temporaryName (previous master restored)" else "Pixel Library/$temporaryName (previous backup preserved as $previousName)"
             }
             return "Pixel Library/$temporaryName (existing master left untouched; provider does not support safe replacement)"
         }
