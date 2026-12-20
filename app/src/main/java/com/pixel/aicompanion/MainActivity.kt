@@ -98,6 +98,7 @@ private fun PixelHome() {
     var lastInteractionTime by remember { mutableStateOf("") }
     var canRateLatestInteraction by remember { mutableStateOf(false) }
     val folderAccess = remember(context) { PixelFolderAccess(context) }
+    val libraryAccess = remember(context) { PixelFolderAccess(context, "pixel_library_folder") }
     var folderFiles by remember { mutableStateOf(emptyList<PixelFolderFile>()) }
     var folderStatus by remember { mutableStateOf("No folder selected.") }
     var folderPreview by remember { mutableStateOf("") }
@@ -108,6 +109,7 @@ private fun PixelHome() {
     var libraryDocuments by remember { mutableStateOf(emptyList<PixelStoredDocument>()) }
     var pdfStatus by remember { mutableStateOf("No PDFs indexed yet.") }
     var libraryBackupStatus by remember { mutableStateOf("SQLite backup has not been saved yet.") }
+    var libraryLocationStatus by remember { mutableStateOf("No database backup folder selected.") }
     var isSavingLibraryBackup by remember { mutableStateOf(false) }
     var isIndexingPdf by remember { mutableStateOf(false) }
 
@@ -119,6 +121,9 @@ private fun PixelHome() {
         runCatching {
             folderFiles = folderAccess.listFiles()
             libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
+            if (libraryAccess.savedUri() != null) {
+                libraryLocationStatus = "Database backup folder selected."
+            }
             if (folderAccess.savedUri() != null) {
                 folderStatus = "Saved folder access active. Found ${folderFiles.size} files."
             }
@@ -419,7 +424,7 @@ private fun PixelHome() {
             libraryBackupStatus = "Creating a consistent SQLite backup..."
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    folderAccess.writeLibraryDatabase { output ->
+                    libraryAccess.writeLibraryDatabase { output ->
                         documentStore.exportDatabaseSnapshot(output)
                     }
                 }
@@ -537,6 +542,19 @@ private fun PixelHome() {
         if (uri != null) runCatching {
             context.contentResolver.openOutputStream(uri)?.use { output ->
                 developmentLog.exportFile().takeIf { it.exists() }?.inputStream()?.use { it.copyTo(output) }
+            }
+        }
+    }
+
+    val libraryFolderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                libraryAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                libraryLocationStatus = "Database backup folder selected. Pixel will save backups in its Pixel Library subfolder."
+            }.onFailure {
+                libraryLocationStatus = "Could not use this database folder: " + (it.message ?: "unknown error")
             }
         }
     }
@@ -802,14 +820,19 @@ private fun PixelHome() {
             Spacer(Modifier.height(14.dp))
             Text("PIXEL DOCUMENT LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
             Text(
-                "Active SQLite database: app-private working copy. A portable SQLite backup can be saved to the folder selected above.",
+                "The active SQLite database stays in app-private storage for safe database access. Choose a separate folder for a portable database backup.",
                 color = Color.LightGray,
                 fontSize = 10.sp
             )
+            Button(
+                onClick = { libraryFolderPicker.launch(libraryAccess.savedUri()) },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+            ) { Text("Choose database backup folder", color = Color.White) }
+            Text(libraryLocationStatus, color = Color.LightGray, fontSize = 10.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = { saveLibraryDatabaseBackup() },
-                    enabled = folderAccess.savedUri() != null && !isSavingLibraryBackup && !isIndexingPdf
+                    enabled = libraryAccess.savedUri() != null && !isSavingLibraryBackup && !isIndexingPdf
                 ) { Text(if (isSavingLibraryBackup) "Saving database..." else "Save SQLite backup") }
             }
             Text(libraryBackupStatus, color = Color.LightGray, fontSize = 10.sp)
