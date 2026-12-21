@@ -79,6 +79,7 @@ private fun PixelHome() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var interactionState by remember { mutableStateOf(PixelInteractionState.IDLE) }
+    var showOptions by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
     var voiceMessage by remember { mutableStateOf("Voice recognition stays on-device when an offline speech service is available.") }
@@ -679,80 +680,25 @@ private fun PixelHome() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top
         ) {
-            Box(
-                modifier = Modifier.width(280.dp).height(350.dp)
-                    .background(Color(0xFF999999), RoundedCornerShape(36.dp))
-                    .padding(12.dp)
-            ) {
-                Box(
-                    Modifier.fillMaxSize().background(Color.Black, RoundedCornerShape(27.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PixelFace(
-                        expression = interactionState.expression,
-                        modifier = Modifier.width(240.dp).height(190.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("PIXEL", color = Color.White, fontSize = 22.sp)
-            Text("Status: $status", color = Color.LightGray, fontSize = 13.sp)
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    if (voiceInput.isListening) {
-                        voiceInput.stop()
-                        voiceMessage = "Finishing speech recognition..."
-                    } else {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            voiceInput.start()
+            if (showOptions) {
+                Text("OPTIONS & SETTINGS", color = Color.White, fontSize = 20.sp)
+                Text("Manage Pixel's existing features and configuration.", color = Color.LightGray, fontSize = 11.sp)
+                Button(onClick = { showOptions = false }) { Text("Back to Pixel") }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (voiceInput.isListening) {
+                            voiceInput.stop()
+                            voiceMessage = "Finishing speech recognition..."
                         } else {
-                            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (granted) voiceInput.start() else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                         }
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
-            ) {
-                Text(
-                    if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel",
-                    color = Color.White
-                )
-            }
-            Text(voiceMessage, color = Color.LightGray, fontSize = 11.sp)
-            if (transcript.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text("Heard: $transcript", color = Color.White, fontSize = 12.sp)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Message Pixel") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        cursorColor = Color.White,
-                        focusedBorderColor = Color.LightGray,
-                        unfocusedBorderColor = Color.Gray,
-                        focusedLabelColor = Color.LightGray,
-                        unfocusedLabelColor = Color.LightGray,
-                        focusedContainerColor = Color(0xFF303134),
-                        unfocusedContainerColor = Color(0xFF303134)
-                    )
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { submitPrompt(draft) }) { Text("Send") }
-            }
-            conversation.takeLast(4).forEach { line ->
-                Text(line, color = Color.White, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(12.dp))
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+                ) { Text(if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel", color = Color.White) }
+                Text(voiceMessage, color = Color.LightGray, fontSize = 10.sp)
+                if (transcript.isNotBlank()) Text("Heard: $transcript", color = Color.White, fontSize = 11.sp)
             Text("LOCAL AI MODEL", color = Color.White, fontSize = 14.sp)
             Text(modelMessage, color = Color.LightGray, fontSize = 11.sp)
             Button(
@@ -953,70 +899,6 @@ private fun PixelHome() {
                     }
                 }
             }
-            OutlinedTextField(
-                value = pdfSearchQuery,
-                onValueChange = { pdfSearchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Search indexed documents") },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    cursorColor = Color.White,
-                    focusedBorderColor = Color.LightGray,
-                    unfocusedBorderColor = Color.Gray,
-                    focusedLabelColor = Color.LightGray,
-                    unfocusedLabelColor = Color.LightGray,
-                    focusedContainerColor = Color(0xFF303134),
-                    unfocusedContainerColor = Color(0xFF303134)
-                )
-            )
-            Button(onClick = { searchPdfs() }, enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup) {
-                Text("Search library")
-            }
-            OutlinedTextField(
-                value = pdfQuestion,
-                onValueChange = { pdfQuestion = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Question for Pixel about a result") },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    cursorColor = Color.White,
-                    focusedBorderColor = Color.LightGray,
-                    unfocusedBorderColor = Color.Gray,
-                    focusedLabelColor = Color.LightGray,
-                    unfocusedLabelColor = Color.LightGray,
-                    focusedContainerColor = Color(0xFF303134),
-                    unfocusedContainerColor = Color(0xFF303134)
-                )
-            )
-            if (!nativeModelReady) {
-                Text("Load the local model before asking questions about document passages. Import and search work without the model.", color = Color.LightGray, fontSize = 10.sp)
-            }
-            pdfResults.forEach { result ->
-                Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                    Text(
-                        "${result.documentName} — ${if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"} ${result.pageNumber}",
-                        color = Color.White,
-                        fontSize = 12.sp
-                    )
-                    Text(result.text.take(500), color = Color.LightGray, fontSize = 10.sp)
-                    Button(
-                        onClick = {
-                            val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
-                            val locationType = if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"
-                            submitPrompt(
-                                "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, $locationType ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question",
-                                includeHistory = false,
-                                documentSource = "${result.documentName}, $locationType ${result.pageNumber}"
-                            )
-                        },
-                        enabled = nativeModelReady
-                    ) { Text("Ask Pixel about this passage") }
-                }
-            }
-
             Spacer(Modifier.height(14.dp))
             Text("DEBUG MODE", color = Color.White, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1110,11 +992,154 @@ private fun PixelHome() {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                "Pixel becomes bored after 30 seconds without activity.",
-                color = Color.LightGray,
-                fontSize = 11.sp
-            )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.Start) {
+                        Text("PIXEL", color = Color.White, fontSize = 20.sp)
+                        Text("Status: $status", color = Color.LightGray, fontSize = 12.sp)
+                        Text(
+                            "AI: " + (importedModelFile?.name ?: "No model imported"),
+                            color = Color.LightGray,
+                            fontSize = 10.sp
+                        )
+                        Text(
+                            when {
+                                nativeModelReady -> "Model: Imported · Loaded"
+                                importedModelFile != null -> "Model: Imported · Not loaded"
+                                else -> "Model: Not imported"
+                            },
+                            color = if (nativeModelReady) Color(0xFF9CCC65) else Color.LightGray,
+                            fontSize = 10.sp
+                        )
+                    }
+                    Button(onClick = { showOptions = true }) { Text("Options") }
+                }
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 300.dp, max = 390.dp)
+                        .weight(1f, fill = false)
+                        .background(Color(0xFF999999), RoundedCornerShape(32.dp))
+                        .padding(10.dp)
+                ) {
+                    Box(
+                        Modifier.fillMaxSize().background(Color.Black, RoundedCornerShape(24.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PixelFace(
+                            expression = interactionState.expression,
+                            modifier = Modifier.fillMaxSize().padding(28.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Message Pixel") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color.White,
+                            focusedBorderColor = Color.LightGray,
+                            unfocusedBorderColor = Color.Gray,
+                            focusedLabelColor = Color.LightGray,
+                            unfocusedLabelColor = Color.LightGray,
+                            focusedContainerColor = Color(0xFF303134),
+                            unfocusedContainerColor = Color(0xFF303134)
+                        )
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { submitPrompt(draft) }, enabled = draft.isNotBlank()) { Text("Send") }
+                }
+                conversation.takeLast(2).forEach { line ->
+                    Text(line, color = Color.White, fontSize = 11.sp)
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("PIXEL LIBRARY", color = Color.White, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = pdfSearchQuery,
+                        onValueChange = { pdfSearchQuery = it },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Search indexed documents") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color.White,
+                            focusedBorderColor = Color.LightGray,
+                            unfocusedBorderColor = Color.Gray,
+                            focusedLabelColor = Color.LightGray,
+                            unfocusedLabelColor = Color.LightGray,
+                            focusedContainerColor = Color(0xFF303134),
+                            unfocusedContainerColor = Color(0xFF303134)
+                        )
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = { searchPdfs() },
+                        enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup
+                    ) { Text("Search") }
+                }
+                Text(pdfStatus, color = Color.LightGray, fontSize = 10.sp)
+                if (pdfResults.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = pdfQuestion,
+                        onValueChange = { pdfQuestion = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Question about a result") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color.White,
+                            focusedBorderColor = Color.LightGray,
+                            unfocusedBorderColor = Color.Gray,
+                            focusedLabelColor = Color.LightGray,
+                            unfocusedLabelColor = Color.LightGray,
+                            focusedContainerColor = Color(0xFF303134),
+                            unfocusedContainerColor = Color(0xFF303134)
+                        )
+                    )
+                    if (!nativeModelReady) {
+                        Text("Load the local model in Options before asking questions about passages.", color = Color.LightGray, fontSize = 10.sp)
+                    }
+                    pdfResults.take(5).forEach { result ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                                .background(Color(0xFF303134), RoundedCornerShape(10.dp)).padding(10.dp)
+                        ) {
+                            Text(
+                                "${result.documentName} — ${if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"} ${result.pageNumber}",
+                                color = Color.White,
+                                fontSize = 11.sp
+                            )
+                            Text(result.text.take(280), color = Color.LightGray, fontSize = 10.sp)
+                            Button(
+                                onClick = {
+                                    val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
+                                    val locationType = if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"
+                                    submitPrompt(
+                                        "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, $locationType ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question",
+                                        includeHistory = false,
+                                        documentSource = "${result.documentName}, $locationType ${result.pageNumber}"
+                                    )
+                                },
+                                enabled = nativeModelReady
+                            ) { Text("Ask Pixel about this result") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { showOptions = true }, modifier = Modifier.fillMaxWidth()) { Text("Options & Settings") }
+            }
         }
     }
 }
