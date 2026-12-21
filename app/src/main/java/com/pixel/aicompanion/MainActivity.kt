@@ -1030,6 +1030,14 @@ private fun PixelHome() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide log" else "View log") }
                 Button(onClick = { exportDiagnostics.launch("pixel-diagnostics.txt") }, enabled = debugEnabled) { Text("Export") }
+                Button(onClick = {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { folderAccess.writeDebugReport("pixel-diagnostics.txt", debugLog.exportFile().takeIf { it.exists() }?.readText().orEmpty(), false) }
+                        }
+                        libraryLocationStatus = result.fold({ "Saved diagnostic report to $it." }, { "Could not save diagnostic report: " + (it.message ?: "unknown error") })
+                    }
+                }, enabled = folderAccess.savedUri() != null && debugLog.exportFile().exists()) { Text("Save to Pixel Folder") }
                 Button(onClick = { debugLog.clear() }) { Text("Clear") }
             }
             if (showDiagnostics) {
@@ -1055,6 +1063,14 @@ private fun PixelHome() {
                     Text(if (showDevelopmentLog) "Hide records" else "View records")
                 }
                 Button(onClick = { exportDevelopmentLog.launch("pixel-development.jsonl") }, enabled = developmentLog.exportFile().exists()) { Text("Export") }
+                Button(onClick = {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { folderAccess.writeDebugReport("pixel-development.jsonl", developmentLog.exportFile().takeIf { it.exists() }?.readText().orEmpty(), true) }
+                        }
+                        libraryLocationStatus = result.fold({ "Saved development log to $it." }, { "Could not save development log: " + (it.message ?: "unknown error") })
+                    }
+                }, enabled = folderAccess.savedUri() != null && developmentLog.exportFile().exists()) { Text("Save to Pixel Folder") }
                 Button(onClick = { developmentLog.clear() }) { Text("Clear records") }
             }
             if (showDevelopmentLog) {
