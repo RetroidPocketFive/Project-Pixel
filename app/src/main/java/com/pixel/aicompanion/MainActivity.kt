@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1000,7 +1001,25 @@ private fun PixelHome() {
                 Box(
                     modifier = Modifier.fillMaxWidth()
                         .height(430.dp)
-                        .background(Color.Black),
+                        .background(Color.Black)
+                        .clickable {
+                            if (voiceInput.isListening) {
+                                voiceInput.stop()
+                                voiceMessage = "Finishing speech recognition..."
+                            } else {
+                                transcript = ""
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    voiceMessage = "Listening. Tap Pixel again to finish."
+                                    voiceInput.start()
+                                } else {
+                                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     PixelFace(
