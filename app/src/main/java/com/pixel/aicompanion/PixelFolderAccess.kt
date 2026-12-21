@@ -65,7 +65,7 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
         return result
     }
 
-    private fun pixelFolder(vararg names: String): Uri {
+    internal fun pixelFolder(vararg names: String): Uri {
         val tree = savedUri() ?: error("Choose the Pixel Folder first.")
         val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         var current = root
