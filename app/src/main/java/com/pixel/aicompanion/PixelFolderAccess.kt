@@ -154,28 +154,33 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
     fun listFiles(): List<PixelFolderFile> {
         val tree = savedUri() ?: return emptyList()
         val importFolder = pixelFolder("Import")
-        val importId = DocumentsContract.getDocumentId(importFolder)
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, importId)
         val result = mutableListOf<PixelFolderFile>()
-        context.contentResolver.query(
-            children,
-            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
-            null, null, null
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            while (cursor.moveToNext() && result.size < 100) {
-                val id = cursor.getString(idCol)
-                val mime = cursor.getString(mimeCol) ?: ""
-                if (mime != DocumentsContract.Document.MIME_TYPE_DIR) {
-                    result += PixelFolderFile(
-                        DocumentsContract.buildDocumentUriUsingTree(tree, id),
-                        cursor.getString(nameCol) ?: "Unnamed file", mime
-                    )
+        fun collect(parent: Uri, depth: Int) {
+            if (depth > 2 || result.size >= 100) return
+            val parentId = DocumentsContract.getDocumentId(parent)
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
+            context.contentResolver.query(
+                children,
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                null, null, null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext() && result.size < 100) {
+                    val id = cursor.getString(idCol)
+                    val name = cursor.getString(nameCol) ?: "Unnamed file"
+                    val mime = cursor.getString(mimeCol) ?: ""
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (name != "Processed") collect(uri, depth + 1)
+                    } else {
+                        result += PixelFolderFile(uri, name, mime)
+                    }
                 }
             }
         }
+        collect(importFolder, 0)
         return result
     }
 
