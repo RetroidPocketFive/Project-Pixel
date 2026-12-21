@@ -998,14 +998,13 @@ private fun PixelHome() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(horizontalAlignment = Alignment.Start) {
-                        Text("PIXEL", color = Color.White, fontSize = 20.sp)
-                        Text("Status: $status", color = Color.LightGray, fontSize = 12.sp)
+                    Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "AI: " + (importedModelFile?.name ?: "No model imported"),
-                            color = Color.LightGray,
-                            fontSize = 10.sp
+                            "Pixel. AI: " + (importedModelFile?.name ?: "No model imported"),
+                            color = Color.White,
+                            fontSize = 12.sp
                         )
+                        Text("Status: $status.", color = Color.White, fontSize = 12.sp)
                         Text(
                             when {
                                 nativeModelReady -> "Model: Imported · Loaded"
@@ -1021,18 +1020,13 @@ private fun PixelHome() {
                 Box(
                     modifier = Modifier.fillMaxWidth()
                         .height(350.dp)
-                        .background(Color(0xFF999999), RoundedCornerShape(32.dp))
-                        .padding(10.dp)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        Modifier.fillMaxSize().background(Color.Black, RoundedCornerShape(24.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        PixelFace(
-                            expression = interactionState.expression,
-                            modifier = Modifier.fillMaxSize().padding(28.dp)
-                        )
-                    }
+                    PixelFace(
+                        expression = interactionState.expression,
+                        modifier = Modifier.fillMaxSize().padding(28.dp)
+                    )
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1056,9 +1050,6 @@ private fun PixelHome() {
                     )
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = { submitPrompt(draft) }, enabled = draft.isNotBlank()) { Text("Send") }
-                }
-                conversation.takeLast(2).forEach { line ->
-                    Text(line, color = Color.White, fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("PIXEL LIBRARY", color = Color.White, fontSize = 13.sp)
@@ -1132,6 +1123,22 @@ private fun PixelHome() {
                                 },
                                 enabled = nativeModelReady
                             ) { Text("Ask Pixel about this result") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(Color(0xFF9E9E9E), RoundedCornerShape(18.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text("Pixel Chat log", color = Color.White, fontSize = 22.sp)
+                    if (conversation.isEmpty()) {
+                        Text("Your conversation with Pixel will appear here.", color = Color.White, fontSize = 11.sp)
+                    } else {
+                        conversation.takeLast(6).forEach { line ->
+                            Text(line, color = Color.White, fontSize = 12.sp)
                         }
                     }
                 }
