@@ -11,6 +11,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,7 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private const val BOREDOM_TIMEOUT_MS = 30_000L
+private const val IDLE_TIMEOUT_MS = 60_000L
 private const val RETURN_TO_IDLE_MS = 3_000L
 
 class MainActivity : ComponentActivity() {
@@ -83,6 +86,17 @@ private fun PixelHome() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var interactionState by remember { mutableStateOf(PixelInteractionState.IDLE) }
+    var lastActivityAt by remember { androidx.compose.runtime.mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var sleepMode by remember { mutableStateOf(false) }
+    val screenAlpha by animateFloatAsState(targetValue = if (sleepMode) 0.22f else 1f, animationSpec = tween(1800), label = "sleepScreenDim")
+    val faceAlpha by animateFloatAsState(targetValue = if (sleepMode) 0f else 1f, animationSpec = tween(2200), label = "sleepFaceFade")
+    fun registerActivity() {
+        lastActivityAt = SystemClock.elapsedRealtime()
+        sleepMode = false
+        if (interactionState == PixelInteractionState.BORED || interactionState == PixelInteractionState.SLEEPY) {
+            interactionState = PixelInteractionState.IDLE
+        }
+    }
     var showOptions by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
@@ -634,16 +648,24 @@ private fun PixelHome() {
         }
     }
 
-    LaunchedEffect(interactionState) {
+    LaunchedEffect(lastActivityAt, interactionState) {
         when (interactionState) {
             PixelInteractionState.IDLE -> {
-                delay(BOREDOM_TIMEOUT_MS)
-                interactionState = PixelInteractionState.BORED
+                delay(IDLE_TIMEOUT_MS)
+                if (SystemClock.elapsedRealtime() - lastActivityAt >= IDLE_TIMEOUT_MS) interactionState = PixelInteractionState.BORED
             }
-            PixelInteractionState.RESPONDING,
-            PixelInteractionState.ERROR -> {
+            PixelInteractionState.BORED -> {
+                delay(IDLE_TIMEOUT_MS)
+                if (SystemClock.elapsedRealtime() - lastActivityAt >= IDLE_TIMEOUT_MS * 2) interactionState = PixelInteractionState.SLEEPY
+            }
+            PixelInteractionState.SLEEPY -> {
+                delay(IDLE_TIMEOUT_MS)
+                if (SystemClock.elapsedRealtime() - lastActivityAt >= IDLE_TIMEOUT_MS * 3) sleepMode = true
+            }
+            PixelInteractionState.RESPONDING, PixelInteractionState.ERROR -> {
                 delay(RETURN_TO_IDLE_MS)
                 interactionState = PixelInteractionState.IDLE
+                lastActivityAt = SystemClock.elapsedRealtime()
             }
             else -> Unit
         }
@@ -678,7 +700,7 @@ private fun PixelHome() {
         )
     }
 
-    Surface(Modifier.fillMaxSize(), color = Color.Black) {
+    Surface(Modifier.fillMaxSize().graphicsLayer { alpha = screenAlpha }, color = Color.Black) {
         Column(
             modifier = Modifier.fillMaxSize()
                 .then(if (showOptions) Modifier.verticalScroll(rememberScrollState()) else Modifier)
@@ -1004,7 +1026,9 @@ private fun PixelHome() {
                     modifier = Modifier.fillMaxWidth()
                         .height(430.dp)
                         .background(Color.Black)
+                        .graphicsLayer { alpha = faceAlpha }
                         .clickable {
+                            registerActivity()
                             if (voiceInput.isListening) {
                                 voiceInput.stop()
                                 voiceMessage = "Finishing speech recognition..."
@@ -1033,7 +1057,7 @@ private fun PixelHome() {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = draft,
-                        onValueChange = { draft = it },
+                        onValueChange = { draft = it; registerActivity() },
                         modifier = Modifier.weight(1f),
                         label = { Text("Message Pixel") },
                         singleLine = true,
@@ -1050,14 +1074,14 @@ private fun PixelHome() {
                         )
                     )
                     Spacer(Modifier.width(8.dp))
-                    Button(onClick = { submitPrompt(draft) }, enabled = draft.isNotBlank()) { Text("Send") }
+                    Button(onClick = { registerActivity(); submitPrompt(draft) }, enabled = draft.isNotBlank()) { Text("Send") }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("PIXEL LIBRARY", color = Color.White, fontSize = 13.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = pdfSearchQuery,
-                        onValueChange = { pdfSearchQuery = it },
+                        onValueChange = { pdfSearchQuery = it; registerActivity() },
                         modifier = Modifier.weight(1f),
                         label = { Text("Search indexed documents") },
                         singleLine = true,
