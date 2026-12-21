@@ -9,6 +9,70 @@ data class PixelFolderFile(val uri: Uri, val name: String, val mimeType: String)
 
 /** User-selected document tree access. Read and write are limited to this tree. */
 class PixelFolderAccess(val context: Context, private val preferenceName: String = "pixel_folder") {
+
+    private fun findOrCreateDirectory(parent: Uri, name: String): Uri {
+        val parentId = DocumentsContract.getDocumentId(parent)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(parent, parentId)
+        context.contentResolver.query(children,
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+            null, null, null
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameCol) == name && cursor.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    return DocumentsContract.buildDocumentUriUsingTree(parent, cursor.getString(idCol))
+                }
+            }
+        }
+        return DocumentsContract.createDocument(context.contentResolver, parent,
+            DocumentsContract.Document.MIME_TYPE_DIR, name)
+            ?: error("Android could not create the $name folder. Check write permission.")
+    }
+
+    /** Create and return Pixel's complete managed folder structure under the one granted root. */
+    fun ensurePixelStructure(): Map<String, Uri> {
+        val tree = savedUri() ?: error("Choose the Pixel Folder first.")
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val result = linkedMapOf<String, Uri>()
+        fun add(path: String, vararg parts: String) {
+            var parent = root
+            parts.forEach { part -> parent = findOrCreateDirectory(parent, part) }
+            result[path] = parent
+        }
+        add("Debug", "Debug")
+        add("Debug/Diagnostics", "Debug", "Diagnostics")
+        add("Debug/Development Logs", "Debug", "Development Logs")
+        add("Debug/Error Reports", "Debug", "Error Reports")
+        add("Import", "Import")
+        add("Import/PDF", "Import", "PDF")
+        add("Import/EPUB", "Import", "EPUB")
+        add("Import/Documents", "Import", "Documents")
+        add("Import/Processed", "Import", "Processed")
+        add("SQLite Backup", "SQLite Backup")
+        add("SQLite Backup/Current", "SQLite Backup", "Current")
+        add("SQLite Backup/Previous", "SQLite Backup", "Previous")
+        add("SQLite Backup/Archive", "SQLite Backup", "Archive")
+        add("Extracted Data", "Extracted Data")
+        add("Extracted Data/Level 1 - Essential", "Extracted Data", "Level 1 - Essential")
+        add("Extracted Data/Level 2 - Regular", "Extracted Data", "Level 2 - Regular")
+        add("Extracted Data/Level 3 - Archive", "Extracted Data", "Level 3 - Archive")
+        add("Export", "Export")
+        add("Pixel", "Pixel")
+        add("Pixel/Settings", "Pixel", "Settings")
+        add("Pixel/Metadata", "Pixel", "Metadata")
+        return result
+    }
+
+    private fun pixelFolder(vararg names: String): Uri {
+        val tree = savedUri() ?: error("Choose the Pixel Folder first.")
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        var current = root
+        names.forEach { current = findOrCreateDirectory(current, it) }
+        return current
+    }
+
     fun remember(uri: Uri, flags: Int) {
         context.contentResolver.takePersistableUriPermission(
             uri, flags and (android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -33,32 +97,7 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
      * The PDF source is never modified. The caller must reselect the folder to grant write access.
      */
     fun writeLibraryMarkdown(fileName: String, content: String): String {
-        val tree = savedUri() ?: error("Choose a folder before saving the Pixel Library.")
-        val treeId = DocumentsContract.getTreeDocumentId(tree)
-        val root = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId)
-        var libraryUri: Uri? = null
-        context.contentResolver.query(
-            childrenUri,
-            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
-            null, null, null
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            while (cursor.moveToNext()) {
-                if (cursor.getString(nameCol) == "Pixel Library" &&
-                    cursor.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    libraryUri = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idCol))
-                    break
-                }
-            }
-        }
-        if (libraryUri == null) {
-            libraryUri = DocumentsContract.createDocument(
-                context.contentResolver, root, DocumentsContract.Document.MIME_TYPE_DIR, "Pixel Library"
-            ) ?: error("Android could not create the Pixel Library folder. Check write permission.")
-        }
+        val libraryUri = pixelFolder("Extracted Data", "Level 2 - Regular")
         val safeBase = fileName.substringBeforeLast('.', fileName)
             .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100).ifBlank { "document" }
         val outputName = "$safeBase.md"
@@ -91,8 +130,9 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
 
     fun listFiles(): List<PixelFolderFile> {
         val tree = savedUri() ?: return emptyList()
-        val treeId = DocumentsContract.getTreeDocumentId(tree)
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId)
+        val importFolder = pixelFolder("Import")
+        val importId = DocumentsContract.getDocumentId(importFolder)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, importId)
         val result = mutableListOf<PixelFolderFile>()
         context.contentResolver.query(
             children,
@@ -139,29 +179,7 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
 
 /** Save a verified database snapshot without deleting the previous good backup first. */
 fun PixelFolderAccess.writeLibraryDatabase(writeDatabase: (java.io.OutputStream) -> Unit): String {
-    val tree = savedUri() ?: error("Choose a folder before saving the Pixel database.")
-    val treeId = DocumentsContract.getTreeDocumentId(tree)
-    val root = DocumentsContract.buildDocumentUriUsingTree(tree, treeId)
-    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeId)
-    var libraryUri: Uri? = null
-    context.contentResolver.query(childrenUri,
-        arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
-        null, null, null
-    )?.use { cursor ->
-        val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-        val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-        val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-        while (cursor.moveToNext()) {
-            if (cursor.getString(nameCol) == "Pixel Library" && cursor.getString(mimeCol) == DocumentsContract.Document.MIME_TYPE_DIR) {
-                libraryUri = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(idCol))
-                break
-            }
-        }
-    }
-    if (libraryUri == null) {
-        libraryUri = DocumentsContract.createDocument(context.contentResolver, root, DocumentsContract.Document.MIME_TYPE_DIR, "Pixel Library")
-            ?: error("Android could not create the Pixel Library folder. Check write permission.")
-    }
+    val libraryUri = pixelFolder("SQLite Backup", "Current")
     val stamp = System.currentTimeMillis()
     val temporaryName = "Pixel_Master_$stamp.db"
     val temporary = DocumentsContract.createDocument(context.contentResolver, libraryUri!!, "application/vnd.sqlite3", temporaryName)
