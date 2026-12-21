@@ -680,7 +680,9 @@ private fun PixelHome() {
 
     Surface(Modifier.fillMaxSize(), color = Color.Black) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            modifier = Modifier.fillMaxSize()
+                .then(if (showOptions) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top
         ) {
@@ -1078,6 +1080,10 @@ private fun PixelHome() {
                     ) { Text("Search") }
                 }
                 Text(pdfStatus, color = Color.LightGray, fontSize = 10.sp)
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                 if (pdfResults.isNotEmpty()) {
                     OutlinedTextField(
                         value = pdfQuestion,
@@ -1145,6 +1151,7 @@ private fun PixelHome() {
                 Spacer(Modifier.height(8.dp))
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
                     Text("Pixel Status: $status", color = Color.White, fontSize = 12.sp)
+                }
                 }
             }
         }
