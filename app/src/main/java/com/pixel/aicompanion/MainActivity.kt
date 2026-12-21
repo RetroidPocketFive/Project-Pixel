@@ -685,7 +685,7 @@ private fun PixelHome() {
         ) {
             if (showOptions) {
                 Text("OPTIONS & SETTINGS", color = Color.White, fontSize = 20.sp)
-                Text("Pixel version: " + BuildConfig.VERSION_NAME, color = Color.LightGray, fontSize = 12.sp)
+                Text("Pixel version: " + (context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Unknown"), color = Color.LightGray, fontSize = 12.sp)
                 Text("Manage Pixel's existing features and configuration.", color = Color.LightGray, fontSize = 11.sp)
                 Button(onClick = { showOptions = false }) { Text("Back to Pixel") }
                 Spacer(Modifier.height(8.dp))
