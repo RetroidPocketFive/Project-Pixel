@@ -12,6 +12,6 @@ class PixelInteractionStateTest {
         assertEquals(PixelExpression.THINKING, PixelInteractionState.THINKING.expression)
         assertEquals(PixelExpression.SPEAKING, PixelInteractionState.RESPONDING.expression)
         assertEquals(PixelExpression.CONFUSED, PixelInteractionState.ERROR.expression)
-        assertEquals(PixelExpression.SLEEPY, PixelInteractionState.SLEEPING.expression)
+        assertEquals(PixelExpression.SLEEPY, PixelInteractionState.SLEEPY.expression)
     }
 }
