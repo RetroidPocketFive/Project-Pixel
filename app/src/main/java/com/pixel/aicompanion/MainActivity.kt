@@ -98,7 +98,7 @@ private fun PixelHome() {
     var lastInteractionTime by remember { mutableStateOf("") }
     var canRateLatestInteraction by remember { mutableStateOf(false) }
     val folderAccess = remember(context) { PixelFolderAccess(context) }
-    val libraryAccess = remember(context) { PixelFolderAccess(context, "pixel_library_folder") }
+    val libraryAccess = folderAccess
     var folderFiles by remember { mutableStateOf(emptyList<PixelFolderFile>()) }
     var folderStatus by remember { mutableStateOf("No folder selected.") }
     var folderPreview by remember { mutableStateOf("") }
@@ -124,8 +124,9 @@ private fun PixelHome() {
         runCatching {
             folderFiles = folderAccess.listFiles()
             libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
-            if (libraryAccess.savedUri() != null) {
-                libraryLocationStatus = "Database backup folder selected."
+            if (folderAccess.savedUri() != null) {
+                runCatching { folderAccess.ensurePixelStructure() }
+                libraryLocationStatus = "Using the selected Pixel Folder for all managed storage."
             }
             if (folderAccess.savedUri() != null) {
                 folderStatus = "Saved folder access active. Found ${folderFiles.size} files."
@@ -545,7 +546,9 @@ private fun PixelHome() {
         if (uri != null) {
             runCatching {
                 folderAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                val createdFolders = folderAccess.ensurePixelStructure()
                 folderFiles = folderAccess.listFiles()
+                libraryLocationStatus = "Pixel Folder ready. Created/checked " + createdFolders.size + " managed folders."
                 folderStatus = "Folder access granted. Found ${folderFiles.size} files."
                 folderPreview = ""
                 debugLog.record("FOLDER", "permission_granted", "files=${folderFiles.size}")
@@ -582,19 +585,6 @@ private fun PixelHome() {
         if (uri != null) {
             selectedRestoreUri = uri
             showRestoreConfirmation = true
-        }
-    }
-
-    val libraryFolderPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                libraryAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                libraryLocationStatus = "Database backup folder selected. Pixel will save backups in its Pixel Library subfolder."
-            }.onFailure {
-                libraryLocationStatus = "Could not use this database folder: " + (it.message ?: "unknown error")
-            }
         }
     }
 
@@ -831,7 +821,7 @@ private fun PixelHome() {
                 Button(
                     onClick = { folderPicker.launch(folderAccess.savedUri()) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
-                ) { Text("Choose folder", color = Color.White) }
+                ) { Text("Choose Pixel Folder", color = Color.White) }
                 Button(
                     onClick = {
                         folderAccess.revoke()
@@ -884,14 +874,10 @@ private fun PixelHome() {
             Spacer(Modifier.height(14.dp))
             Text("PIXEL DOCUMENT LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
             Text(
-                "The active SQLite database stays in app-private storage for safe database access. Choose a separate folder for a portable database backup.",
+                "One selected Pixel Folder contains Import, Debug, SQLite Backup, Extracted Data, Export and Pixel settings. The live SQLite database remains private to the app; portable backups are saved in your folder.",
                 color = Color.LightGray,
                 fontSize = 10.sp
             )
-            Button(
-                onClick = { libraryFolderPicker.launch(libraryAccess.savedUri()) },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
-            ) { Text("Choose database backup folder", color = Color.White) }
             Text(libraryLocationStatus, color = Color.LightGray, fontSize = 10.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
