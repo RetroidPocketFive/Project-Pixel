@@ -96,8 +96,13 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
      * Save an extracted text copy in a Pixel Library subfolder of the selected tree.
      * The PDF source is never modified. The caller must reselect the folder to grant write access.
      */
-    fun writeLibraryMarkdown(fileName: String, content: String): String {
-        val libraryUri = pixelFolder("Extracted Data", "Level 2 - Regular")
+    fun writeLibraryMarkdown(fileName: String, content: String, priority: Int = 2): String {
+        val priorityFolder = when (priority) {
+            1 -> "Level 1 - Essential"
+            3 -> "Level 3 - Archive"
+            else -> "Level 2 - Regular"
+        }
+        val libraryUri = pixelFolder("Extracted Data", priorityFolder)
         val safeBase = fileName.substringBeforeLast('.', fileName)
             .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100).ifBlank { "document" }
         val outputName = "$safeBase.md"
@@ -126,7 +131,7 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
         context.contentResolver.openOutputStream(created, "wt")?.bufferedWriter(Charsets.UTF_8)?.use {
             it.write(content)
         } ?: error("Android could not write the extracted document.")
-        return "Pixel Library/$outputName"
+        return "Extracted Data/$priorityFolder/$outputName"
     }
 
     fun listFiles(): List<PixelFolderFile> {
@@ -215,14 +220,14 @@ fun PixelFolderAccess.writeLibraryDatabase(writeDatabase: (java.io.OutputStream)
             val previous = runCatching { DocumentsContract.renameDocument(context.contentResolver, existingMaster!!, previousName) }.getOrNull()
             if (previous != null) {
                 val promoted = runCatching { DocumentsContract.renameDocument(context.contentResolver, temporary, "Pixel_Master.db") }.getOrNull()
-                if (promoted != null) return "Pixel Library/Pixel_Master.db (previous backup retained as $previousName)"
+                if (promoted != null) return "SQLite Backup/Current/Pixel_Master.db (previous backup retained as $previousName)"
                 val restored = runCatching { DocumentsContract.renameDocument(context.contentResolver, previous, "Pixel_Master.db") }.getOrNull()
-                return if (restored != null) "Pixel Library/$temporaryName (previous master restored)" else "Pixel Library/$temporaryName (previous backup preserved as $previousName)"
+                return if (restored != null) "SQLite Backup/Current/$temporaryName (previous master restored)" else "SQLite Backup/Current/$temporaryName (previous backup preserved as $previousName)"
             }
-            return "Pixel Library/$temporaryName (existing master left untouched; provider does not support safe replacement)"
+            return "SQLite Backup/Current/$temporaryName (existing master left untouched; provider does not support safe replacement)"
         }
         val promoted = runCatching { DocumentsContract.renameDocument(context.contentResolver, temporary, "Pixel_Master.db") }.getOrNull()
-        return if (promoted != null) "Pixel Library/Pixel_Master.db" else "Pixel Library/$temporaryName"
+        return if (promoted != null) "SQLite Backup/Current/Pixel_Master.db" else "SQLite Backup/Current/$temporaryName"
     } catch (error: Exception) {
         runCatching { DocumentsContract.deleteDocument(context.contentResolver, temporary) }
         throw error
