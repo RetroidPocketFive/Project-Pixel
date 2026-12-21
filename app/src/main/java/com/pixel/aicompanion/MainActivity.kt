@@ -21,10 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1018,13 +1016,11 @@ private fun PixelHome() {
                             fontSize = 10.sp
                         )
                     }
-                    Button(onClick = { showOptions = true }) { Text("Options") }
                 }
                 Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier.fillMaxWidth()
-                        .heightIn(min = 300.dp, max = 390.dp)
-                        .weight(1f, fill = false)
+                        .height(350.dp)
                         .background(Color(0xFF999999), RoundedCornerShape(32.dp))
                         .padding(10.dp)
                 ) {
