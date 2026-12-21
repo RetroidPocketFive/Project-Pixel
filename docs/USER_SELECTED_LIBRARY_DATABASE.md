@@ -1,63 +1,78 @@
-# User-selected Pixel Library database and backup
+# Project Pixel — one selected storage folder
 
-## Active database and selected storage
+## User permission model
 
-Pixel keeps its active SQLite working database in Android app-private storage. This is intentional: Android's Storage Access Framework exposes selected folders through document-provider URIs, not ordinary filesystem paths. SQLite cannot safely use an arbitrary SAF folder URI as its live database path.
+The user grants Pixel access to one parent folder, called `Pixel Folder`, using Android's Storage Access Framework. Pixel stores one persisted read/write tree permission and creates its managed folders beneath that root. There is no separate import-folder or database-backup-folder permission.
 
-The user selects a separate local folder for portable backups. Pixel creates a `Pixel Library` subfolder and writes a SQLite snapshot. The preferred filename is:
+When the parent folder is selected, Pixel checks and creates this structure:
 
-`Pixel Library/Pixel_Master.db`
+```text
+Pixel Folder/
+├── Debug/
+│   ├── Diagnostics/
+│   ├── Development Logs/
+│   └── Error Reports/
+├── Import/
+│   ├── PDF/
+│   ├── EPUB/
+│   ├── Documents/
+│   └── Processed/
+├── SQLite Backup/
+│   ├── Current/
+│   ├── Previous/
+│   └── Archive/
+├── Extracted Data/
+│   ├── Level 1 - Essential/
+│   ├── Level 2 - Regular/
+│   └── Level 3 - Archive/
+├── Export/
+└── Pixel/
+    ├── Settings/
+    └── Metadata/
+```
 
-Pixel streams the database to a uniquely named temporary/dated file first. It does not delete the previous good backup before the new snapshot has been written. Where the document provider supports safe rename, Pixel retains the previous master as a dated previous backup and promotes the new snapshot. If rename is not supported, Pixel leaves the new snapshot under a unique `Pixel_Master_<timestamp>.db` name and leaves the existing master untouched.
+The folders are created only after the user grants access. Pixel does not scan outside the selected tree. The import scanner reads files placed directly in `Import` or in its PDF, EPUB and Documents subfolders. It does not scan the Processed folder.
 
-The snapshot includes the catalogue, extracted passages, priorities, access statistics and extraction metadata. A WAL checkpoint is performed before the active database is closed and copied.
+## What each folder stores
 
-## Restore
+- `Debug/Diagnostics`: exported technical diagnostic log.
+- `Debug/Development Logs`: exported opt-in development log. This can contain full questions and answers, so the user must choose to export it.
+- `Debug/Error Reports`: reserved for future standalone error reports.
+- `Import`: original source documents. Pixel reads them and does not modify or delete them.
+- `SQLite Backup/Current`: latest master database and provider-specific dated backups.
+- `SQLite Backup/Previous` and `Archive`: created for future backup retention and rotation.
+- `Extracted Data/Level 1 - Essential`, `Level 2 - Regular`, `Level 3 - Archive`: readable Markdown exports, selected by each document's priority when exported.
+- `Export`: reserved for user-requested output files.
+- `Pixel/Settings` and `Pixel/Metadata`: reserved for portable configuration and library manifests.
 
-The user can choose a SQLite backup file and must confirm before restore. Pixel copies the selected file to a temporary file in private storage, then checks:
+## SQLite database
 
-- SQLite integrity check returns `ok`.
-- Database schema version matches the app's supported version.
-- Required Pixel Library tables and columns exist.
+The active working SQLite database remains in Android app-private storage. Android's Storage Access Framework provides a document-provider URI, not a normal filesystem path. SQLite cannot safely use an arbitrary SAF folder URI as its live database path.
 
-Only after validation does Pixel close the working database and replace it. The current database is retained as a rollback file until the replacement is installed. If validation or replacement fails, Pixel reports the failure and attempts to preserve or restore the existing database.
+The user-selected folder receives portable SQLite snapshots under `SQLite Backup/Current`. A checkpoint is performed before the snapshot is copied. The writer streams to a unique temporary file first and does not delete the previous good master before the new file is complete. If the provider cannot safely rename files, Pixel keeps a uniquely named dated backup and leaves the existing master untouched.
 
-Restore replaces only the document library database. It does not restore GGUF models, chat history, development logs, app settings or Android folder permissions. Re-select source folders after reinstall or on another device if Android has not retained their permissions.
+The database includes the searchable document catalogue, extracted passages, priority, access statistics and extraction metadata. Schema version 3 adds extraction time, source format, original source URI, EPUB title/author and extraction pipeline version. Existing version 2 documents are migrated.
 
-## Document metadata and importance
-
-Schema version 3 adds:
-
-- `extracted_at`: extraction timestamp in Unix milliseconds.
-- `source_format`: PDF, EPUB or unknown.
-- `source_uri`: original SAF document URI, when available.
-- `title` and `author`: EPUB metadata when supplied.
-- `extraction_version`: extraction pipeline version.
-
-Existing version 2 documents are migrated. Their extraction date is populated from their existing import timestamp. Priority remains stored per document:
+## Importance levels
 
 - Level 1 — Essential.
 - Level 2 — Regular.
 - Level 3 — Archive.
 
-At this stage, priority is metadata in one database. It does not automatically move data between folders, separate databases or cloud storage. That requires a later storage policy and cloud-provider integration.
+Priority is stored in SQLite. When a document is exported as Markdown, Pixel writes it to the matching priority folder. Priority is not yet a separate database, and changing a priority does not automatically move existing Markdown files, archive the record, or upload it to cloud storage. Those require a later storage lifecycle feature.
 
-## User workflow
+## Restore
 
-1. Choose a source folder in Folder Access and grant read/write permission.
-2. Choose a separate database backup folder in the Pixel Document Library section.
-3. Index PDF or EPUB files as before.
-4. Save a SQLite backup after indexing or changing priorities.
-5. Use **Restore database backup** to select a previous `.db` backup. Confirm only when ready to replace the current library.
+The user selects a database backup file and confirms before restore. Pixel copies it into private temporary storage and checks SQLite integrity, schema version, required tables and columns before replacing the active library. The current database is retained as a rollback file until installation succeeds.
 
-Markdown exports remain separate readable copies. Original PDF and EPUB files are not modified.
+Restore replaces only the document library. It does not restore GGUF models, chat history, app settings, development logs or Android folder permissions.
 
-## Limits and handset tests
+## Current limitations and handset testing
 
-- Backup is user-triggered, not automatic after every database change.
-- The active database remains app-private; the selected folder contains a portable snapshot.
-- The destination must be writable and have enough free space.
-- Android document providers differ. Some do not support file rename; Pixel keeps a uniquely named dated backup in that case.
-- A backup made with a different schema version is rejected rather than silently migrated during restore.
-- Cloud upload, multiple device sync, automatic Level 3 archiving and OCR are not included.
-- Physical handset testing is required for SAF provider behaviour, large database files, low-storage failures and restore/rollback behaviour.
+- Database backups are user-triggered, not automatic after every library change.
+- Debug and development logs remain app-private while being generated. The user can explicitly copy/export them into the managed Debug folders.
+- Source documents must be placed in Import or its supported subfolders. Pixel does not move or delete originals.
+- Priority changes update the SQLite record, but do not yet relocate an existing Markdown export.
+- Previous and Archive backup folders are created but automatic rotation is not implemented.
+- Cloud backup, cross-device sync, OCR and automatic Level 3 archiving are not included.
+- Physical handset testing is required for SAF folder creation, nested scanning, large database snapshots, low-storage failures and restore/rollback behaviour.
