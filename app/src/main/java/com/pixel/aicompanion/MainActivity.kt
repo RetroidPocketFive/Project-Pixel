@@ -317,7 +317,7 @@ private fun PixelHome() {
                     val exportResult = withContext(Dispatchers.IO) {
                         runCatching {
                             val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
-                            folderAccess.writeLibraryMarkdown(file.name, markdown)
+                            folderAccess.writeLibraryMarkdown(file.name, markdown, stored.priority.value)
                         }
                     }
                     exportResult.fold(
@@ -393,7 +393,7 @@ private fun PixelHome() {
                     val exportResult = withContext(Dispatchers.IO) {
                         runCatching {
                             val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
-                            folderAccess.writeLibraryMarkdown(file.name, markdown)
+                            folderAccess.writeLibraryMarkdown(file.name, markdown, stored.priority.value)
                         }
                     }
                     exportResult.fold(
@@ -921,7 +921,7 @@ private fun PixelHome() {
                                     val result = withContext(Dispatchers.IO) {
                                         runCatching {
                                             val (_, markdown) = documentStore.exportDocumentMarkdown(document.id)
-                                            folderAccess.writeLibraryMarkdown(document.name, markdown)
+                                            folderAccess.writeLibraryMarkdown(document.name, markdown, document.priority.value)
                                         }
                                     }
                                     pdfStatus = result.fold(
