@@ -70,6 +70,9 @@ private const val RETURN_TO_IDLE_MS = 3_000L
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.BLACK
+        window.navigationBarColor = android.graphics.Color.BLACK
+        window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
         setContent { MaterialTheme { PixelHome() } }
     }
 }
@@ -682,6 +685,7 @@ private fun PixelHome() {
         ) {
             if (showOptions) {
                 Text("OPTIONS & SETTINGS", color = Color.White, fontSize = 20.sp)
+                Text("Pixel version: " + BuildConfig.VERSION_NAME, color = Color.LightGray, fontSize = 12.sp)
                 Text("Manage Pixel's existing features and configuration.", color = Color.LightGray, fontSize = 11.sp)
                 Button(onClick = { showOptions = false }) { Text("Back to Pixel") }
                 Spacer(Modifier.height(8.dp))
@@ -1122,16 +1126,6 @@ private fun PixelHome() {
                 Spacer(Modifier.height(8.dp))
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
                     Text("Pixel Status: $status", color = Color.White, fontSize = 12.sp)
-                    Text(
-                        "AI: " + (importedModelFile?.name ?: "No model imported") +
-                            when {
-                                nativeModelReady -> " · Loaded"
-                                importedModelFile != null -> " · Imported, not loaded"
-                                else -> ""
-                            },
-                        color = Color.White,
-                        fontSize = 12.sp
-                    )
                 }
             }
         }
