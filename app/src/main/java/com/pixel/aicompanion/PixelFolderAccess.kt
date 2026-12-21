@@ -134,6 +134,23 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
         return "Extracted Data/$priorityFolder/$outputName"
     }
 
+
+    /** Copy a private diagnostic/development log into the matching user-visible Debug folder. */
+    fun writeDebugReport(fileName: String, content: String, development: Boolean): String {
+        val folder = pixelFolder("Debug", if (development) "Development Logs" else "Diagnostics")
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.UK)
+            .format(java.util.Date())
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val outputName = safeName.substringBeforeLast('.') + "-$stamp." + safeName.substringAfterLast('.', "txt")
+        val created = DocumentsContract.createDocument(
+            context.contentResolver, folder, "text/plain", outputName
+        ) ?: error("Android could not create the debug report. Check Pixel Folder write access.")
+        context.contentResolver.openOutputStream(created, "w")?.bufferedWriter(Charsets.UTF_8)?.use {
+            it.write(content)
+        } ?: error("Android could not write the debug report.")
+        return "Debug/$outputName"
+    }
+
     fun listFiles(): List<PixelFolderFile> {
         val tree = savedUri() ?: return emptyList()
         val importFolder = pixelFolder("Import")
