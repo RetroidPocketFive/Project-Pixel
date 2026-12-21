@@ -207,6 +207,7 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
 
 /** Save a verified database snapshot without deleting the previous good backup first. */
 fun PixelFolderAccess.writeLibraryDatabase(writeDatabase: (java.io.OutputStream) -> Unit): String {
+    val tree = savedUri() ?: error("Choose the Pixel Folder first.")
     val libraryUri = pixelFolder("SQLite Backup", "Current")
     val stamp = System.currentTimeMillis()
     val temporaryName = "Pixel_Master_$stamp.db"
