@@ -674,7 +674,7 @@ private fun PixelHome() {
         )
     }
 
-    Surface(Modifier.fillMaxSize(), color = Color(0xFF202124)) {
+    Surface(Modifier.fillMaxSize(), color = Color.Black) {
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -993,33 +993,9 @@ private fun PixelHome() {
             }
             Spacer(Modifier.height(8.dp))
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            "Pixel. AI: " + (importedModelFile?.name ?: "No model imported"),
-                            color = Color.White,
-                            fontSize = 12.sp
-                        )
-                        Text("Status: $status.", color = Color.White, fontSize = 12.sp)
-                        Text(
-                            when {
-                                nativeModelReady -> "Model: Imported · Loaded"
-                                importedModelFile != null -> "Model: Imported · Not loaded"
-                                else -> "Model: Not imported"
-                            },
-                            color = if (nativeModelReady) Color(0xFF9CCC65) else Color.LightGray,
-                            fontSize = 10.sp
-                        )
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
                 Box(
                     modifier = Modifier.fillMaxWidth()
-                        .height(350.dp)
+                        .height(430.dp)
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1129,21 +1105,34 @@ private fun PixelHome() {
                 Spacer(Modifier.height(10.dp))
                 Column(
                     modifier = Modifier.fillMaxWidth()
-                        .background(Color(0xFF9E9E9E), RoundedCornerShape(18.dp))
+                        .background(Color(0xFF303134), RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text("Pixel Chat log", color = Color.White, fontSize = 22.sp)
                     if (conversation.isEmpty()) {
-                        Text("Your conversation with Pixel will appear here.", color = Color.White, fontSize = 11.sp)
+                        Text("Your conversation with Pixel will appear here.", color = Color.LightGray, fontSize = 14.sp)
                     } else {
-                        conversation.takeLast(6).forEach { line ->
+                        conversation.takeLast(8).forEach { line ->
                             Text(line, color = Color.White, fontSize = 12.sp)
                         }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = { showOptions = true }, modifier = Modifier.fillMaxWidth()) { Text("Options & Settings") }
+                Spacer(Modifier.height(8.dp))
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                    Text("Pixel Status: $status", color = Color.White, fontSize = 12.sp)
+                    Text(
+                        "AI: " + (importedModelFile?.name ?: "No model imported") +
+                            when {
+                                nativeModelReady -> " · Loaded"
+                                importedModelFile != null -> " · Imported, not loaded"
+                                else -> ""
+                            },
+                        color = Color.White,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
     }
