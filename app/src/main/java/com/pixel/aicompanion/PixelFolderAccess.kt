@@ -101,7 +101,8 @@ class PixelFolderAccess(val context: Context, private val preferenceName: String
         val safeBase = fileName.substringBeforeLast('.', fileName)
             .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(100).ifBlank { "document" }
         val outputName = "$safeBase.md"
-        val libraryChildrenId = DocumentsContract.getDocumentId(libraryUri!!)
+        val tree = savedUri() ?: error("Choose the Pixel Folder first.")
+        val libraryChildrenId = DocumentsContract.getDocumentId(libraryUri)
         val libraryChildren = DocumentsContract.buildChildDocumentsUriUsingTree(tree, libraryChildrenId)
         var existing: Uri? = null
         context.contentResolver.query(
