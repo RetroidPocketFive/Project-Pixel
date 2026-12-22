@@ -19,6 +19,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -714,6 +716,7 @@ private fun PixelHome() {
                 Text("Manage Pixel's existing features and configuration.", color = Color.LightGray, fontSize = 11.sp)
                 Button(onClick = { showOptions = false }) { Text("Back to Pixel") }
                 Spacer(Modifier.height(8.dp))
+            SettingsPanel(description = "Microphone input and on-device speech recognition.") {
                 Button(
                     onClick = {
                         if (voiceInput.isListening) {
@@ -728,6 +731,8 @@ private fun PixelHome() {
                 ) { Text(if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel", color = Color.White) }
                 Text(voiceMessage, color = Color.LightGray, fontSize = 10.sp)
                 if (transcript.isNotBlank()) Text("Heard: $transcript", color = Color.White, fontSize = 11.sp)
+            SettingsPanel(description = "Import, load and manage the local language model.") {
+            }
             Text("LOCAL AI MODEL", color = Color.White, fontSize = 14.sp)
             Text(modelMessage, color = Color.LightGray, fontSize = 11.sp)
             Button(
@@ -789,7 +794,9 @@ private fun PixelHome() {
                 color = Color.LightGray,
                 fontSize = 10.sp
             )
+            }
             Spacer(Modifier.height(14.dp))
+            SettingsPanel(description = "Choose and manage the single folder used by Pixel.") {
             Text("FOLDER ACCESS", color = Color.White, fontSize = 14.sp)
             Text(folderStatus, color = Color.LightGray, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -846,7 +853,9 @@ private fun PixelHome() {
                 }) { Text("Ask Pixel to summarise") }
             }
 
+            }
             Spacer(Modifier.height(14.dp))
+            SettingsPanel(description = "Search, organise, export and back up your documents.") {
             Text("PIXEL DOCUMENT LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
             Text(
                 "One selected Pixel Folder contains Import, Debug, SQLite Backup, Extracted Data, Export and Pixel settings. The live SQLite database remains private to the app; portable backups are saved in your folder.",
@@ -929,6 +938,8 @@ private fun PixelHome() {
                 }
             }
             Spacer(Modifier.height(14.dp))
+            SettingsPanel(description = "Optional diagnostics, private development capture and answer feedback.") {
+            }
             Text("DEBUG MODE", color = Color.White, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (debugEnabled) "Enabled" else "Disabled", color = Color.LightGray, modifier = Modifier.weight(1f))
@@ -1004,6 +1015,8 @@ private fun PixelHome() {
             }
 
             Spacer(Modifier.height(8.dp))
+            SettingsPanel(description = "Developer preview for testing Pixel expression states.") {
+            }
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1021,6 +1034,7 @@ private fun PixelHome() {
                 }
             }
             Spacer(Modifier.height(8.dp))
+            }
             } else {
                 Box(
                     modifier = Modifier.fillMaxWidth()
@@ -1180,4 +1194,22 @@ private fun PixelHome() {
             }
         }
     }
+}
+@Composable
+private fun SettingsPanel(
+    description: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp)
+            .background(Color(0xFF171717), RoundedCornerShape(18.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+        content = {
+            Text(description, color = Color(0xFFAAAAAA), fontSize = 11.sp)
+            content()
+        }
+    )
 }
