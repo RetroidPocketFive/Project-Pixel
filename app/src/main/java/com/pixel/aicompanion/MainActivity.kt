@@ -11,7 +11,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,12 +68,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private const val BOREDOM_TIMEOUT_MS = 30_000L
+private const val IDLE_TIMEOUT_MS = 60_000L
 private const val RETURN_TO_IDLE_MS = 3_000L
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.BLACK
+        window.navigationBarColor = android.graphics.Color.BLACK
+        window.decorView.setBackgroundColor(android.graphics.Color.BLACK)
         setContent { MaterialTheme { PixelHome() } }
     }
 }
@@ -79,6 +86,18 @@ private fun PixelHome() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var interactionState by remember { mutableStateOf(PixelInteractionState.IDLE) }
+    var lastActivityAt by remember { androidx.compose.runtime.mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var sleepMode by remember { mutableStateOf(false) }
+    val screenAlpha by animateFloatAsState(targetValue = if (sleepMode) 0.22f else 1f, animationSpec = tween(1800), label = "sleepScreenDim")
+    val faceAlpha by animateFloatAsState(targetValue = if (sleepMode) 0f else 1f, animationSpec = tween(2200), label = "sleepFaceFade")
+    fun registerActivity() {
+        lastActivityAt = SystemClock.elapsedRealtime()
+        sleepMode = false
+        if (interactionState == PixelInteractionState.BORED || interactionState == PixelInteractionState.SLEEPY) {
+            interactionState = PixelInteractionState.IDLE
+        }
+    }
+    var showOptions by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
     var voiceMessage by remember { mutableStateOf("Voice recognition stays on-device when an offline speech service is available.") }
@@ -98,6 +117,7 @@ private fun PixelHome() {
     var lastInteractionTime by remember { mutableStateOf("") }
     var canRateLatestInteraction by remember { mutableStateOf(false) }
     val folderAccess = remember(context) { PixelFolderAccess(context) }
+    val libraryAccess = folderAccess
     var folderFiles by remember { mutableStateOf(emptyList<PixelFolderFile>()) }
     var folderStatus by remember { mutableStateOf("No folder selected.") }
     var folderPreview by remember { mutableStateOf("") }
@@ -107,6 +127,12 @@ private fun PixelHome() {
     var pdfResults by remember { mutableStateOf(emptyList<PixelDocumentSearchResult>()) }
     var libraryDocuments by remember { mutableStateOf(emptyList<PixelStoredDocument>()) }
     var pdfStatus by remember { mutableStateOf("No PDFs indexed yet.") }
+    var libraryBackupStatus by remember { mutableStateOf("SQLite backup has not been saved yet.") }
+    var libraryLocationStatus by remember { mutableStateOf("No database backup folder selected.") }
+    var isSavingLibraryBackup by remember { mutableStateOf(false) }
+    var isRestoringLibraryBackup by remember { mutableStateOf(false) }
+    var showRestoreConfirmation by remember { mutableStateOf(false) }
+    var selectedRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var isIndexingPdf by remember { mutableStateOf(false) }
 
     // Temporary development engine. It proves the app-to-engine connection;
@@ -117,6 +143,10 @@ private fun PixelHome() {
         runCatching {
             folderFiles = folderAccess.listFiles()
             libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
+            if (folderAccess.savedUri() != null) {
+                runCatching { folderAccess.ensurePixelStructure() }
+                libraryLocationStatus = "Using the selected Pixel Folder for all managed storage."
+            }
             if (folderAccess.savedUri() != null) {
                 folderStatus = "Saved folder access active. Found ${folderFiles.size} files."
             }
@@ -296,7 +326,7 @@ private fun PixelHome() {
                     }
                 }
                 val chunkCount = withContext(Dispatchers.IO) {
-                    documentStore.indexPdf(file.name, extraction)
+                    documentStore.indexPdf(file.name, extraction, sourceUri = file.uri.toString())
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 val stored = libraryDocuments.firstOrNull { it.name == file.name }
@@ -306,7 +336,7 @@ private fun PixelHome() {
                     val exportResult = withContext(Dispatchers.IO) {
                         runCatching {
                             val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
-                            folderAccess.writeLibraryMarkdown(file.name, markdown)
+                            folderAccess.writeLibraryMarkdown(file.name, markdown, stored.priority.value)
                         }
                     }
                     exportResult.fold(
@@ -372,7 +402,7 @@ private fun PixelHome() {
                     pagesWithoutSelectableText = 0
                 )
                 val chunkCount = withContext(Dispatchers.IO) {
-                    documentStore.indexPdf(file.name, adapted)
+                    documentStore.indexPdf(file.name, adapted, sourceUri = file.uri.toString(), title = extraction.title, author = extraction.author)
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 val stored = libraryDocuments.firstOrNull { it.name == file.name }
@@ -382,7 +412,7 @@ private fun PixelHome() {
                     val exportResult = withContext(Dispatchers.IO) {
                         runCatching {
                             val (_, markdown) = documentStore.exportDocumentMarkdown(stored.id)
-                            folderAccess.writeLibraryMarkdown(file.name, markdown)
+                            folderAccess.writeLibraryMarkdown(file.name, markdown, stored.priority.value)
                         }
                     }
                     exportResult.fold(
@@ -404,6 +434,56 @@ private fun PixelHome() {
             } finally {
                 isIndexingPdf = false
             }
+        }
+    }
+
+    fun saveLibraryDatabaseBackup() {
+        scope.launch {
+            if (libraryAccess.savedUri() == null) {
+                libraryBackupStatus = "Choose a writable database backup folder first."
+                return@launch
+            }
+            isSavingLibraryBackup = true
+            libraryBackupStatus = "Creating a consistent SQLite backup..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    libraryAccess.writeLibraryDatabase { output ->
+                        documentStore.exportDatabaseSnapshot(output)
+                    }
+                }
+            }
+            libraryBackupStatus = result.fold(
+                onSuccess = { "Database backup saved to $it." },
+                onFailure = { "Backup failed: ${it.message ?: "unknown error"}. Check folder write permission and free space." }
+            )
+            isSavingLibraryBackup = false
+        }
+    }
+
+    fun restoreLibraryDatabase(uri: Uri) {
+        scope.launch {
+            isRestoringLibraryBackup = true
+            libraryBackupStatus = "Validating and restoring the selected backup..."
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: error("Android could not open the selected backup.")
+                    input.use { documentStore.restoreDatabase(it) }
+                    documentStore.listDocuments()
+                }
+            }
+            result.fold(
+                onSuccess = { restored ->
+                    libraryDocuments = restored
+                    pdfResults = emptyList()
+                    libraryBackupStatus = "Restore complete. " + restored.size + " documents are now in Pixel's library."
+                    pdfStatus = "Library restored from the selected backup."
+                },
+                onFailure = {
+                    libraryBackupStatus = "Restore failed: " + (it.message ?: "unknown error") + ". The existing library was kept."
+                }
+            )
+            isRestoringLibraryBackup = false
         }
     }
 
@@ -485,7 +565,9 @@ private fun PixelHome() {
         if (uri != null) {
             runCatching {
                 folderAccess.remember(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                val createdFolders = folderAccess.ensurePixelStructure()
                 folderFiles = folderAccess.listFiles()
+                libraryLocationStatus = "Pixel Folder ready. Created/checked " + createdFolders.size + " managed folders."
                 folderStatus = "Folder access granted. Found ${folderFiles.size} files."
                 folderPreview = ""
                 debugLog.record("FOLDER", "permission_granted", "files=${folderFiles.size}")
@@ -513,6 +595,15 @@ private fun PixelHome() {
             context.contentResolver.openOutputStream(uri)?.use { output ->
                 developmentLog.exportFile().takeIf { it.exists() }?.inputStream()?.use { it.copyTo(output) }
             }
+        }
+    }
+
+    val libraryRestorePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            selectedRestoreUri = uri
+            showRestoreConfirmation = true
         }
     }
 
@@ -557,16 +648,24 @@ private fun PixelHome() {
         }
     }
 
-    LaunchedEffect(interactionState) {
+    LaunchedEffect(lastActivityAt, interactionState) {
         when (interactionState) {
             PixelInteractionState.IDLE -> {
-                delay(BOREDOM_TIMEOUT_MS)
-                interactionState = PixelInteractionState.BORED
+                delay(IDLE_TIMEOUT_MS)
+                if (SystemClock.elapsedRealtime() - lastActivityAt >= IDLE_TIMEOUT_MS) interactionState = PixelInteractionState.BORED
             }
-            PixelInteractionState.RESPONDING,
-            PixelInteractionState.ERROR -> {
+            PixelInteractionState.BORED -> {
+                delay(IDLE_TIMEOUT_MS)
+                if (SystemClock.elapsedRealtime() - lastActivityAt >= IDLE_TIMEOUT_MS * 2) interactionState = PixelInteractionState.SLEEPY
+            }
+            PixelInteractionState.SLEEPY -> {
+                delay(IDLE_TIMEOUT_MS)
+                if (SystemClock.elapsedRealtime() - lastActivityAt >= IDLE_TIMEOUT_MS * 3) sleepMode = true
+            }
+            PixelInteractionState.RESPONDING, PixelInteractionState.ERROR -> {
                 delay(RETURN_TO_IDLE_MS)
                 interactionState = PixelInteractionState.IDLE
+                lastActivityAt = SystemClock.elapsedRealtime()
             }
             else -> Unit
         }
@@ -576,86 +675,59 @@ private fun PixelHome() {
         .replace('_', ' ')
         .replaceFirstChar { it.uppercase() }
 
-    Surface(Modifier.fillMaxSize(), color = Color(0xFF202124)) {
+    if (showRestoreConfirmation) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                showRestoreConfirmation = false
+                selectedRestoreUri = null
+            },
+            title = { Text("Restore Pixel Library?") },
+            text = { Text("This replaces the current document library with the selected backup. Pixel checks the SQLite integrity and database version first. Continue only if this is the backup you want.") },
+            confirmButton = {
+                Button(onClick = {
+                    val uri = selectedRestoreUri
+                    showRestoreConfirmation = false
+                    selectedRestoreUri = null
+                    if (uri != null) restoreLibraryDatabase(uri)
+                }) { Text("Restore") }
+            },
+            dismissButton = {
+                Button(onClick = {
+                    showRestoreConfirmation = false
+                    selectedRestoreUri = null
+                }) { Text("Cancel") }
+            }
+        )
+    }
+
+    Surface(Modifier.fillMaxSize().graphicsLayer { alpha = screenAlpha }, color = Color.Black) {
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            modifier = Modifier.fillMaxSize()
+                .then(if (showOptions) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top
         ) {
-            Box(
-                modifier = Modifier.width(280.dp).height(350.dp)
-                    .background(Color(0xFF999999), RoundedCornerShape(36.dp))
-                    .padding(12.dp)
-            ) {
-                Box(
-                    Modifier.fillMaxSize().background(Color.Black, RoundedCornerShape(27.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    PixelFace(
-                        expression = interactionState.expression,
-                        modifier = Modifier.width(240.dp).height(190.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("PIXEL", color = Color.White, fontSize = 22.sp)
-            Text("Status: $status", color = Color.LightGray, fontSize = 13.sp)
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    if (voiceInput.isListening) {
-                        voiceInput.stop()
-                        voiceMessage = "Finishing speech recognition..."
-                    } else {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (granted) {
-                            voiceInput.start()
+            if (showOptions) {
+                Text("OPTIONS & SETTINGS", color = Color.White, fontSize = 20.sp)
+                Text("Pixel version: " + (context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Unknown"), color = Color.LightGray, fontSize = 12.sp)
+                Text("Manage Pixel's existing features and configuration.", color = Color.LightGray, fontSize = 11.sp)
+                Button(onClick = { showOptions = false }) { Text("Back to Pixel") }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (voiceInput.isListening) {
+                            voiceInput.stop()
+                            voiceMessage = "Finishing speech recognition..."
                         } else {
-                            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (granted) voiceInput.start() else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                         }
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
-            ) {
-                Text(
-                    if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel",
-                    color = Color.White
-                )
-            }
-            Text(voiceMessage, color = Color.LightGray, fontSize = 11.sp)
-            if (transcript.isNotBlank()) {
-                Spacer(Modifier.height(6.dp))
-                Text("Heard: $transcript", color = Color.White, fontSize = 12.sp)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Message Pixel") },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        cursorColor = Color.White,
-                        focusedBorderColor = Color.LightGray,
-                        unfocusedBorderColor = Color.Gray,
-                        focusedLabelColor = Color.LightGray,
-                        unfocusedLabelColor = Color.LightGray,
-                        focusedContainerColor = Color(0xFF303134),
-                        unfocusedContainerColor = Color(0xFF303134)
-                    )
-                )
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { submitPrompt(draft) }) { Text("Send") }
-            }
-            conversation.takeLast(4).forEach { line ->
-                Text(line, color = Color.White, fontSize = 12.sp)
-            }
-            Spacer(Modifier.height(12.dp))
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+                ) { Text(if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel", color = Color.White) }
+                Text(voiceMessage, color = Color.LightGray, fontSize = 10.sp)
+                if (transcript.isNotBlank()) Text("Heard: $transcript", color = Color.White, fontSize = 11.sp)
             Text("LOCAL AI MODEL", color = Color.White, fontSize = 14.sp)
             Text(modelMessage, color = Color.LightGray, fontSize = 11.sp)
             Button(
@@ -724,7 +796,7 @@ private fun PixelHome() {
                 Button(
                     onClick = { folderPicker.launch(folderAccess.savedUri()) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
-                ) { Text("Choose folder", color = Color.White) }
+                ) { Text("Choose Pixel Folder", color = Color.White) }
                 Button(
                     onClick = {
                         folderAccess.revoke()
@@ -776,6 +848,24 @@ private fun PixelHome() {
 
             Spacer(Modifier.height(14.dp))
             Text("PIXEL DOCUMENT LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
+            Text(
+                "One selected Pixel Folder contains Import, Debug, SQLite Backup, Extracted Data, Export and Pixel settings. The live SQLite database remains private to the app; portable backups are saved in your folder.",
+                color = Color.LightGray,
+                fontSize = 10.sp
+            )
+            Text(libraryLocationStatus, color = Color.LightGray, fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { saveLibraryDatabaseBackup() },
+                    enabled = libraryAccess.savedUri() != null && !isSavingLibraryBackup && !isRestoringLibraryBackup && !isIndexingPdf
+                ) { Text(if (isSavingLibraryBackup) "Saving database..." else "Save SQLite backup") }
+            }
+            Button(
+                onClick = { libraryRestorePicker.launch(arrayOf("*/*")) },
+                enabled = !isSavingLibraryBackup && !isRestoringLibraryBackup && !isIndexingPdf
+            ) { Text("Restore database backup") }
+            Text("Restore replaces the current Pixel Library. Pixel validates the backup first and keeps a rollback copy until the replacement is installed.", color = Color.LightGray, fontSize = 10.sp)
+            Text(libraryBackupStatus, color = Color.LightGray, fontSize = 10.sp)
             Text(pdfStatus, color = Color.LightGray, fontSize = 11.sp)
             Text("DOCUMENT LIBRARY (${libraryDocuments.size})", color = Color.White, fontSize = 12.sp)
             if (libraryDocuments.isEmpty()) {
@@ -784,6 +874,15 @@ private fun PixelHome() {
             libraryDocuments.forEach { document ->
                 Column(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                     Text(document.name, color = Color.White, fontSize = 12.sp)
+                    val extractedDate = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.UK)
+                        .format(java.util.Date(document.extractedAt))
+                    Text(
+                        "Extracted: $extractedDate • Format: ${document.sourceFormat.uppercase()}" +
+                            (document.title?.takeIf { it.isNotBlank() }?.let { " • Title: $it" } ?: "") +
+                            (document.author?.takeIf { it.isNotBlank() }?.let { " • Author: $it" } ?: ""),
+                        color = Color.LightGray,
+                        fontSize = 10.sp
+                    )
                     Text(
                         "${if (document.name.endsWith(".epub", ignoreCase = true)) "${document.pageCount} chapters" else "${document.pageCount} pages"} • Priority ${document.priority.value} – ${document.priority.label} • Searched ${document.accessCount} times",
                         color = Color.LightGray,
@@ -797,7 +896,7 @@ private fun PixelHome() {
                                     val result = withContext(Dispatchers.IO) {
                                         runCatching {
                                             val (_, markdown) = documentStore.exportDocumentMarkdown(document.id)
-                                            folderAccess.writeLibraryMarkdown(document.name, markdown)
+                                            folderAccess.writeLibraryMarkdown(document.name, markdown, document.priority.value)
                                         }
                                     }
                                     pdfStatus = result.fold(
@@ -820,7 +919,7 @@ private fun PixelHome() {
                                         }
                                     }
                                 },
-                                enabled = !isIndexingPdf,
+                                enabled = !isIndexingPdf && !isRestoringLibraryBackup,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (document.priority == priority) Color(0xFF777777) else Color(0xFF444444)
                                 )
@@ -829,70 +928,6 @@ private fun PixelHome() {
                     }
                 }
             }
-            OutlinedTextField(
-                value = pdfSearchQuery,
-                onValueChange = { pdfSearchQuery = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Search indexed documents") },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    cursorColor = Color.White,
-                    focusedBorderColor = Color.LightGray,
-                    unfocusedBorderColor = Color.Gray,
-                    focusedLabelColor = Color.LightGray,
-                    unfocusedLabelColor = Color.LightGray,
-                    focusedContainerColor = Color(0xFF303134),
-                    unfocusedContainerColor = Color(0xFF303134)
-                )
-            )
-            Button(onClick = { searchPdfs() }, enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf) {
-                Text("Search library")
-            }
-            OutlinedTextField(
-                value = pdfQuestion,
-                onValueChange = { pdfQuestion = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Question for Pixel about a result") },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    cursorColor = Color.White,
-                    focusedBorderColor = Color.LightGray,
-                    unfocusedBorderColor = Color.Gray,
-                    focusedLabelColor = Color.LightGray,
-                    unfocusedLabelColor = Color.LightGray,
-                    focusedContainerColor = Color(0xFF303134),
-                    unfocusedContainerColor = Color(0xFF303134)
-                )
-            )
-            if (!nativeModelReady) {
-                Text("Load the local model before asking questions about document passages. Import and search work without the model.", color = Color.LightGray, fontSize = 10.sp)
-            }
-            pdfResults.forEach { result ->
-                Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                    Text(
-                        "${result.documentName} — ${if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"} ${result.pageNumber}",
-                        color = Color.White,
-                        fontSize = 12.sp
-                    )
-                    Text(result.text.take(500), color = Color.LightGray, fontSize = 10.sp)
-                    Button(
-                        onClick = {
-                            val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
-                            val locationType = if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"
-                            submitPrompt(
-                                "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, $locationType ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question",
-                                includeHistory = false,
-                                documentSource = "${result.documentName}, $locationType ${result.pageNumber}"
-                            )
-                        },
-                        enabled = nativeModelReady
-                    ) { Text("Ask Pixel about this passage") }
-                }
-            }
-
             Spacer(Modifier.height(14.dp))
             Text("DEBUG MODE", color = Color.White, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -906,6 +941,14 @@ private fun PixelHome() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide log" else "View log") }
                 Button(onClick = { exportDiagnostics.launch("pixel-diagnostics.txt") }, enabled = debugEnabled) { Text("Export") }
+                Button(onClick = {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { folderAccess.writeDebugReport("pixel-diagnostics.txt", debugLog.exportFile().takeIf { it.exists() }?.readText().orEmpty(), false) }
+                        }
+                        libraryLocationStatus = result.fold({ "Saved diagnostic report to $it." }, { "Could not save diagnostic report: " + (it.message ?: "unknown error") })
+                    }
+                }, enabled = folderAccess.savedUri() != null && debugLog.exportFile().exists()) { Text("Save to Pixel Folder") }
                 Button(onClick = { debugLog.clear() }) { Text("Clear") }
             }
             if (showDiagnostics) {
@@ -931,6 +974,14 @@ private fun PixelHome() {
                     Text(if (showDevelopmentLog) "Hide records" else "View records")
                 }
                 Button(onClick = { exportDevelopmentLog.launch("pixel-development.jsonl") }, enabled = developmentLog.exportFile().exists()) { Text("Export") }
+                Button(onClick = {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { folderAccess.writeDebugReport("pixel-development.jsonl", developmentLog.exportFile().takeIf { it.exists() }?.readText().orEmpty(), true) }
+                        }
+                        libraryLocationStatus = result.fold({ "Saved development log to $it." }, { "Could not save development log: " + (it.message ?: "unknown error") })
+                    }
+                }, enabled = folderAccess.savedUri() != null && developmentLog.exportFile().exists()) { Text("Save to Pixel Folder") }
                 Button(onClick = { developmentLog.clear() }) { Text("Clear records") }
             }
             if (showDevelopmentLog) {
@@ -970,11 +1021,163 @@ private fun PixelHome() {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                "Pixel becomes bored after 30 seconds without activity.",
-                color = Color.LightGray,
-                fontSize = 11.sp
-            )
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxWidth()
+                        .height(430.dp)
+                        .background(Color.Black)
+                        .graphicsLayer { alpha = faceAlpha }
+                        .clickable {
+                            registerActivity()
+                            if (voiceInput.isListening) {
+                                voiceInput.stop()
+                                voiceMessage = "Finishing speech recognition..."
+                            } else {
+                                transcript = ""
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    voiceMessage = "Listening. Tap Pixel again to finish."
+                                    voiceInput.start()
+                                } else {
+                                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    PixelFace(
+                        expression = interactionState.expression,
+                        modifier = Modifier.fillMaxSize().padding(28.dp)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it; registerActivity() },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Message Pixel") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color.White,
+                            focusedBorderColor = Color.LightGray,
+                            unfocusedBorderColor = Color.Gray,
+                            focusedLabelColor = Color.LightGray,
+                            unfocusedLabelColor = Color.LightGray,
+                            focusedContainerColor = Color(0xFF303134),
+                            unfocusedContainerColor = Color(0xFF303134)
+                        )
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = { registerActivity(); submitPrompt(draft) }, enabled = draft.isNotBlank()) { Text("Send") }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("PIXEL LIBRARY", color = Color.White, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = pdfSearchQuery,
+                        onValueChange = { pdfSearchQuery = it; registerActivity() },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Search indexed documents") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color.White,
+                            focusedBorderColor = Color.LightGray,
+                            unfocusedBorderColor = Color.Gray,
+                            focusedLabelColor = Color.LightGray,
+                            unfocusedLabelColor = Color.LightGray,
+                            focusedContainerColor = Color(0xFF303134),
+                            unfocusedContainerColor = Color(0xFF303134)
+                        )
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Button(
+                        onClick = { searchPdfs() },
+                        enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup
+                    ) { Text("Search") }
+                }
+                Text(pdfStatus, color = Color.LightGray, fontSize = 10.sp)
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                if (pdfResults.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = pdfQuestion,
+                        onValueChange = { pdfQuestion = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Question about a result") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = Color.White,
+                            focusedBorderColor = Color.LightGray,
+                            unfocusedBorderColor = Color.Gray,
+                            focusedLabelColor = Color.LightGray,
+                            unfocusedLabelColor = Color.LightGray,
+                            focusedContainerColor = Color(0xFF303134),
+                            unfocusedContainerColor = Color(0xFF303134)
+                        )
+                    )
+                    if (!nativeModelReady) {
+                        Text("Load the local model in Options before asking questions about passages.", color = Color.LightGray, fontSize = 10.sp)
+                    }
+                    pdfResults.take(5).forEach { result ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                                .background(Color(0xFF303134), RoundedCornerShape(10.dp)).padding(10.dp)
+                        ) {
+                            Text(
+                                "${result.documentName} — ${if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"} ${result.pageNumber}",
+                                color = Color.White,
+                                fontSize = 11.sp
+                            )
+                            Text(result.text.take(280), color = Color.LightGray, fontSize = 10.sp)
+                            Button(
+                                onClick = {
+                                    val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
+                                    val locationType = if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"
+                                    submitPrompt(
+                                        "Answer the question using only this source passage. If the passage does not contain the answer, say that. Source: ${result.documentName}, $locationType ${result.pageNumber}. Passage: ${result.text.take(420)} Question: $question",
+                                        includeHistory = false,
+                                        documentSource = "${result.documentName}, $locationType ${result.pageNumber}"
+                                    )
+                                },
+                                enabled = nativeModelReady
+                            ) { Text("Ask Pixel about this result") }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(Color(0xFF303134), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (conversation.isEmpty()) {
+                        Text("Your conversation with Pixel will appear here.", color = Color.LightGray, fontSize = 14.sp)
+                    } else {
+                        conversation.takeLast(8).forEach { line ->
+                            Text(line, color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { showOptions = true }, modifier = Modifier.fillMaxWidth()) { Text("Options & Settings") }
+                Spacer(Modifier.height(8.dp))
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                    Text("Pixel Status: $status", color = Color.White, fontSize = 12.sp)
+                }
+                }
+            }
         }
     }
 }

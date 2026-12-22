@@ -13,5 +13,5 @@ enum class PixelInteractionState(val expression: PixelExpression) {
     THINKING(PixelExpression.THINKING),
     RESPONDING(PixelExpression.SPEAKING),
     ERROR(PixelExpression.CONFUSED),
-    SLEEPING(PixelExpression.SLEEPY)
+    SLEEPY(PixelExpression.SLEEPY)
 }
