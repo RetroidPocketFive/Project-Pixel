@@ -731,8 +731,8 @@ private fun PixelHome() {
                 ) { Text(if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel", color = Color.White) }
                 Text(voiceMessage, color = Color.LightGray, fontSize = 10.sp)
                 if (transcript.isNotBlank()) Text("Heard: $transcript", color = Color.White, fontSize = 11.sp)
-            SettingsPanel(description = "Import, load and manage the local language model.") {
             }
+            SettingsPanel(description = "Import, load and manage the local language model.") {
             Text("LOCAL AI MODEL", color = Color.White, fontSize = 14.sp)
             Text(modelMessage, color = Color.LightGray, fontSize = 11.sp)
             Button(
@@ -938,8 +938,8 @@ private fun PixelHome() {
                 }
             }
             Spacer(Modifier.height(14.dp))
-            SettingsPanel(description = "Optional diagnostics, private development capture and answer feedback.") {
             }
+            SettingsPanel(description = "Optional diagnostics, private development capture and answer feedback.") {
             Text("DEBUG MODE", color = Color.White, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (debugEnabled) "Enabled" else "Disabled", color = Color.LightGray, modifier = Modifier.weight(1f))
@@ -1015,8 +1015,8 @@ private fun PixelHome() {
             }
 
             Spacer(Modifier.height(8.dp))
-            SettingsPanel(description = "Developer preview for testing Pixel expression states.") {
             }
+            SettingsPanel(description = "Developer preview for testing Pixel expression states.") {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
