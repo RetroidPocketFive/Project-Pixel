@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -1088,7 +1089,18 @@ private fun PixelHome() {
                         )
                     )
                     Spacer(Modifier.width(8.dp))
-                    Button(onClick = { registerActivity(); submitPrompt(draft) }, enabled = draft.isNotBlank()) { Text("Send") }
+                    Button(
+                        onClick = { registerActivity(); submitPrompt(draft) },
+                        enabled = draft.isNotBlank(),
+                        modifier = Modifier.border(1.dp, Color.White, RoundedCornerShape(8.dp)),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF303134),
+                            contentColor = Color.White,
+                            disabledContainerColor = Color(0xFF303134),
+                            disabledContentColor = Color(0xFF888888)
+                        )
+                    ) { Text("Send") }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("PIXEL LIBRARY", color = Color.White, fontSize = 13.sp)
@@ -1114,7 +1126,15 @@ private fun PixelHome() {
                     Spacer(Modifier.width(6.dp))
                     Button(
                         onClick = { searchPdfs() },
-                        enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup
+                        enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup,
+                        modifier = Modifier.border(1.dp, Color.White, RoundedCornerShape(8.dp)),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF303134),
+                            contentColor = Color.White,
+                            disabledContainerColor = Color(0xFF303134),
+                            disabledContentColor = Color(0xFF888888)
+                        )
                     ) { Text("Search") }
                 }
                 Text(pdfStatus, color = Color.LightGray, fontSize = 10.sp)
@@ -1173,6 +1193,7 @@ private fun PixelHome() {
                 Column(
                     modifier = Modifier.fillMaxWidth()
                         .background(Color(0xFF303134), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color.White, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -1185,7 +1206,15 @@ private fun PixelHome() {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { showOptions = true }, modifier = Modifier.fillMaxWidth()) { Text("Options & Settings") }
+                Button(
+                    onClick = { showOptions = true },
+                    modifier = Modifier.fillMaxWidth().border(1.dp, Color.White, RoundedCornerShape(8.dp)),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF303134),
+                        contentColor = Color.White
+                    )
+                ) { Text("Options & Settings") }
                 Spacer(Modifier.height(8.dp))
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
                     Text("Pixel Status: $status", color = Color.White, fontSize = 12.sp)
