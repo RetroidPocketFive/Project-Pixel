@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,6 +88,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @androidx.compose.runtime.Composable
 private fun PixelHome() {
     val context = LocalContext.current
@@ -730,7 +733,7 @@ private fun PixelHome() {
                             if (granted) voiceInput.start() else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF303134))
                 ) { Text(if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel", color = Color.White) }
                 Text(voiceMessage, color = Color.LightGray, fontSize = 10.sp)
                 if (transcript.isNotBlank()) Text("Heard: $transcript", color = Color.White, fontSize = 11.sp)
@@ -952,7 +955,7 @@ private fun PixelHome() {
                     debugLog.record("DEBUG", if (debugEnabled) "enabled" else "disabled")
                 }) { Text(if (debugEnabled) "Turn off" else "Turn on") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PixelButton(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide log" else "View log") }
                 PixelButton(onClick = { exportDiagnostics.launch("pixel-diagnostics.txt") }, enabled = debugEnabled) { Text("Export") }
                 PixelButton(onClick = {
@@ -983,7 +986,7 @@ private fun PixelHome() {
                     debugLog.record("DEBUG", if (developmentEnabled) "development_capture_enabled" else "development_capture_disabled")
                 }) { Text(if (developmentEnabled) "Stop capture" else "Start capture") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PixelButton(onClick = { showDevelopmentLog = !showDevelopmentLog }) {
                     Text(if (showDevelopmentLog) "Hide records" else "View records")
                 }
@@ -1071,11 +1074,11 @@ private fun PixelHome() {
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it; registerActivity() },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         label = { Text("Message Pixel") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1086,15 +1089,15 @@ private fun PixelHome() {
                             unfocusedBorderColor = Color.Gray,
                             focusedLabelColor = Color.LightGray,
                             unfocusedLabelColor = Color.LightGray,
-                            focusedContainerColor = Color(0xFF303134),
+                            focusedContainerColor = Color(0xFF45474B),
                             unfocusedContainerColor = Color(0xFF303134)
                         )
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.height(8.dp))
                     PixelButton(
                         onClick = { registerActivity(); submitPrompt(draft) },
                         enabled = draft.isNotBlank(),
-                        modifier = Modifier.border(1.dp, Color.White, RoundedCornerShape(8.dp)),
+                        modifier = Modifier.width(132.dp),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF303134),
@@ -1106,11 +1109,11 @@ private fun PixelHome() {
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("PIXEL LIBRARY", color = Color.White, fontSize = 13.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     OutlinedTextField(
                         value = pdfSearchQuery,
                         onValueChange = { pdfSearchQuery = it; registerActivity() },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         label = { Text("Search indexed documents") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1125,7 +1128,7 @@ private fun PixelHome() {
                             unfocusedContainerColor = Color(0xFF303134)
                         )
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     PixelButton(
                         onClick = { searchPdfs() },
                         enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup,
@@ -1255,7 +1258,7 @@ private fun PixelButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp),
-    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    colors: ButtonColors = ButtonDefaults.buttonColors(containerColor = Color(0xFF303134), contentColor = Color.White, disabledContainerColor = Color(0xFF303134), disabledContentColor = Color(0xFF888888)),
     content: @Composable RowScope.() -> Unit
 ) {
     Material3Button(
@@ -1268,7 +1271,7 @@ private fun PixelButton(
             contentColor = Color.White,
             disabledContainerColor = Color(0xFF303134),
             disabledContentColor = Color(0xFF888888)
-        ),
+        ).let { colors },
         content = content
     )
 }
