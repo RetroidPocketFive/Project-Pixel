@@ -1096,7 +1096,8 @@ private fun PixelHome() {
                     PixelButton(
                         onClick = { registerActivity(); submitPrompt(draft) },
                         enabled = draft.isNotBlank(),
-                        modifier = Modifier.width(88.dp),
+                        modifier = Modifier.weight(1f),
+                        buttonHeight = 56.dp,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF303134),
@@ -1130,7 +1131,8 @@ private fun PixelHome() {
                     PixelButton(
                         onClick = { searchPdfs() },
                         enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup,
-                        modifier = Modifier.width(88.dp),
+                        modifier = Modifier.weight(1f),
+                        buttonHeight = 56.dp,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF303134),
@@ -1256,12 +1258,13 @@ private fun PixelButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp),
+    buttonHeight: androidx.compose.ui.unit.Dp = 48.dp,
     colors: ButtonColors = ButtonDefaults.buttonColors(containerColor = Color(0xFF303134), contentColor = Color.White, disabledContainerColor = Color(0xFF303134), disabledContentColor = Color(0xFF888888)),
     content: @Composable RowScope.() -> Unit
 ) {
     Material3Button(
         onClick = onClick,
-        modifier = modifier.height(48.dp).border(1.dp, Color.White, shape),
+        modifier = modifier.height(buttonHeight).border(1.dp, Color.White, shape),
         enabled = enabled,
         shape = shape,
         colors = colors,
