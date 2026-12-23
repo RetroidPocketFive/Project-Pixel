@@ -36,6 +36,22 @@ The app heap value is the Java heap in use at the time of recording. It is not t
 - Context capacity and tokens consumed.
 - Native memory use, model load duration, and cancellation state.
 
+## Document indexing pipeline diagnostics
+
+When Development capture is enabled, PDF and EPUB indexing records a separate pipeline event for each important stage:
+- Index button pressed, format, document name, and provider-reported source file size when available.
+- Source copy started/completed and bytes copied.
+- Text/chapter extraction started/completed, duration, page or chapter count, extracted characters, and chunk count.
+- Database save started/completed and the current indexed-document count.
+- Final success or failure, the stage where it stopped, elapsed time, and the reported error.
+- Markdown export status is included in the final detail.
+
+The technical Debug log also records the button press, model-loaded block, source-copy completion, extraction completion, database-save completion, and any failure with its stage. These events help separate file access, size-limit, extraction, database, and export problems. The original source URI is not recorded.
+
+## UI inactivity diagnostics
+
+When Development capture is enabled, Pixel records when the Options & Settings screen receives activity, when sleep mode starts, and when a touch wakes Pixel. These events include the active screen and idle duration. Touch activity is detected at the app surface, including taps and scroll gestures.
+
 ## Document intelligence
 Index events record document name, page count, extracted character count, chunk count and pages without selectable text. Search events record the query, result count, distinct source documents and matched page numbers. Passage questions record the source document and page.
 
