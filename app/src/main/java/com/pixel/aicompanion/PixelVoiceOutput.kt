@@ -80,7 +80,7 @@ class PixelVoiceOutput(
         if (text.isBlank()) return
         if (!ready) {
             pendingText = text
-            onError(availabilityMessage())
+            onFailure(availabilityMessage())
             return
         }
         val tts = engine ?: return
