@@ -123,6 +123,9 @@ private fun PixelHome() {
         }
     }
     var transcript by remember { mutableStateOf("") }
+    var voiceOutputEnabled by remember { mutableStateOf(context.getSharedPreferences("pixel_voice_output", android.content.Context.MODE_PRIVATE).getBoolean("enabled", true)) }
+    var voiceOutputStatus by remember { mutableStateOf("Starting offline voice output...") }
+    var isSpeaking by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var voiceMessage by remember { mutableStateOf("Voice recognition stays on-device when an offline speech service is available.") }
     var engineReady by remember { mutableStateOf(false) }
@@ -160,6 +163,36 @@ private fun PixelHome() {
     // Temporary development engine. It proves the app-to-engine connection;
     // it is not a real language model and must be replaced before user testing.
     val aiEngine = remember { FakePixelAiEngine() }
+
+    val voiceOutput = remember(context) {
+        PixelVoiceOutput(context, onReady = { ready, message ->
+            voiceOutputStatus = message
+            debugLog.record("VOICE_OUTPUT", "initialised", "ready=$ready; $message")
+            developmentLog.systemEvent(event = "voice_output_initialised", outcome = if (ready) "success" else "unavailable", detail = message)
+        }, onStarted = {
+            isSpeaking = true
+            interactionState = PixelInteractionState.RESPONDING
+            lastActivityAt = SystemClock.elapsedRealtime()
+            debugLog.record("VOICE_OUTPUT", "speech_started")
+            developmentLog.systemEvent(event = "voice_output_started", outcome = "success")
+        }, onCompleted = { durationMs ->
+            isSpeaking = false
+            voiceOutputStatus = "Pixel finished speaking."
+            debugLog.record("VOICE_OUTPUT", "speech_completed", "duration_ms=$durationMs")
+            developmentLog.systemEvent(event = "voice_output_completed", durationMs = durationMs, outcome = "success")
+        }, onStopped = {
+            isSpeaking = false
+            voiceOutputStatus = "Pixel stopped speaking."
+            debugLog.record("VOICE_OUTPUT", "speech_stopped")
+            developmentLog.systemEvent(event = "voice_output_stopped", outcome = "stopped")
+        }, onError = { message ->
+            isSpeaking = false
+            voiceOutputStatus = message
+            debugLog.record("ERROR", "voice_output_failed", message)
+            developmentLog.systemEvent(event = "voice_output_failed", outcome = "failed", detail = message)
+        })
+    }
+    DisposableEffect(voiceOutput) { onDispose { voiceOutput.shutdown() } }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -267,6 +300,7 @@ private fun PixelHome() {
                         conversation = conversation + "Pixel: $answer"
                         voiceMessage = "Answered by the local model. No network connection was used."
                         interactionState = PixelInteractionState.RESPONDING
+                        if (voiceOutputEnabled) voiceOutput.speak(answer)
                     },
                     onFailure = { error ->
                         val elapsedMs = SystemClock.elapsedRealtime() - generationStartedAt
@@ -306,6 +340,7 @@ private fun PixelHome() {
                             conversation = conversation + "Pixel: $answer"
                             voiceMessage = "Test engine replied. This is a placeholder, not an AI-generated answer."
                             interactionState = PixelInteractionState.RESPONDING
+                            if (voiceOutputEnabled) voiceOutput.speak(answer.toString())
                         }
                     }
                 }
@@ -766,6 +801,7 @@ private fun PixelHome() {
                 }
             }
             PixelInteractionState.RESPONDING, PixelInteractionState.ERROR -> {
+                if (interactionState == PixelInteractionState.RESPONDING) while (isSpeaking) delay(100)
                 delay(RETURN_TO_IDLE_MS)
                 interactionState = PixelInteractionState.IDLE
                 lastActivityAt = SystemClock.elapsedRealtime()
@@ -827,6 +863,22 @@ private fun PixelHome() {
                 Text("Manage Pixel's existing features and configuration.", color = Color.LightGray, fontSize = 11.sp)
                 PixelButton(onClick = { showOptions = false }) { Text("Back to Pixel") }
                 Spacer(Modifier.height(8.dp))
+            SettingsPanel(title = "VOICE OUTPUT", description = "Pixel reads answers aloud using an installed offline Android speech voice.") {
+                Text(voiceOutputStatus, color = Color.LightGray, fontSize = 10.sp)
+                PixelButton(onClick = {
+                    voiceOutputEnabled = !voiceOutputEnabled
+                    context.getSharedPreferences("pixel_voice_output", android.content.Context.MODE_PRIVATE).edit().putBoolean("enabled", voiceOutputEnabled).apply()
+                    if (!voiceOutputEnabled) { voiceOutput.stop(); voiceOutputStatus = "Spoken responses are off." }
+                    else voiceOutputStatus = "Spoken responses are on. " + voiceOutput.availabilityMessage()
+                    debugLog.record("VOICE_OUTPUT", "setting_changed", "enabled=$voiceOutputEnabled")
+                    developmentLog.systemEvent(event = "voice_output_setting_changed", outcome = if (voiceOutputEnabled) "enabled" else "disabled")
+                }) { Text(if (voiceOutputEnabled) "Turn spoken responses off" else "Turn spoken responses on") }
+                PixelButton(onClick = {
+                    val latest = conversation.lastOrNull { it.startsWith("Pixel: ") }?.removePrefix("Pixel: ").orEmpty()
+                    if (latest.isNotBlank()) voiceOutput.speak(latest)
+                }, enabled = voiceOutputEnabled && conversation.any { it.startsWith("Pixel: ") }) { Text("Replay last answer") }
+                PixelButton(onClick = { voiceOutput.stop() }, enabled = isSpeaking) { Text("Stop speaking") }
+            }
             SettingsPanel(title = "VOICE & INTERACTION", description = "Microphone input and on-device speech recognition.") {
                 PixelButton(
                     onClick = {
