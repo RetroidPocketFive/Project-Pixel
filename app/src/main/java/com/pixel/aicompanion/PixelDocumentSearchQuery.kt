@@ -11,7 +11,7 @@ internal object PixelDocumentSearchQuery {
         "how", "i", "in", "into", "is", "it", "me", "of", "on", "or",
         "please", "show", "tell", "that", "the", "their", "there", "these",
         "this", "those", "to", "was", "we", "were", "what", "when",
-        "where", "which", "who", "why", "with", "would", "you", "your"
+        "where", "which", "who", "why", "with", "would", "you", "your", "uses", "using"
     )
 
     fun terms(query: String, maxTerms: Int = 6): List<String> {
