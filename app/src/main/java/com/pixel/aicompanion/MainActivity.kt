@@ -1090,7 +1090,7 @@ private fun PixelHome() {
                             focusedLabelColor = Color.LightGray,
                             unfocusedLabelColor = Color.LightGray,
                             focusedContainerColor = Color(0xFF45474B),
-                            unfocusedContainerColor = Color(0xFF303134)
+                            unfocusedContainerColor = Color(0xFF45474B)
                         )
                     )
                     Spacer(Modifier.height(8.dp))
@@ -1124,15 +1124,15 @@ private fun PixelHome() {
                             unfocusedBorderColor = Color.Gray,
                             focusedLabelColor = Color.LightGray,
                             unfocusedLabelColor = Color.LightGray,
-                            focusedContainerColor = Color(0xFF303134),
-                            unfocusedContainerColor = Color(0xFF303134)
+                            focusedContainerColor = Color(0xFF45474B),
+                            unfocusedContainerColor = Color(0xFF45474B)
                         )
                     )
                     Spacer(Modifier.height(8.dp))
                     PixelButton(
                         onClick = { searchPdfs() },
                         enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup,
-                        modifier = Modifier.border(1.dp, Color.White, RoundedCornerShape(8.dp)),
+                        modifier = Modifier.width(132.dp),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF303134),
@@ -1161,8 +1161,8 @@ private fun PixelHome() {
                             unfocusedBorderColor = Color.Gray,
                             focusedLabelColor = Color.LightGray,
                             unfocusedLabelColor = Color.LightGray,
-                            focusedContainerColor = Color(0xFF303134),
-                            unfocusedContainerColor = Color(0xFF303134)
+                            focusedContainerColor = Color(0xFF45474B),
+                            unfocusedContainerColor = Color(0xFF45474B)
                         )
                     )
                     if (!nativeModelReady) {
