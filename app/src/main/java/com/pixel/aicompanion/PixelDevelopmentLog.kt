@@ -100,7 +100,8 @@ class PixelDevelopmentLog(context: Context) {
         extractedCharacters: Int? = null,
         outcome: String? = null,
         error: String? = null,
-        detail: String? = null
+        detail: String? = null,
+        memoryDetail: String? = null
     ) {
         if (!enabled) return
         append(JSONObject()
@@ -118,7 +119,8 @@ class PixelDevelopmentLog(context: Context) {
             .put("extracted_characters", extractedCharacters ?: JSONObject.NULL)
             .put("outcome", outcome ?: JSONObject.NULL)
             .put("error", error ?: JSONObject.NULL)
-            .put("detail", detail ?: JSONObject.NULL))
+            .put("detail", detail ?: JSONObject.NULL)
+            .put("memory", memoryDetail ?: JSONObject.NULL))
     }
 
     @Synchronized
