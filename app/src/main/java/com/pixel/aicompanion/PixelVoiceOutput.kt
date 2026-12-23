@@ -13,7 +13,7 @@ class PixelVoiceOutput(
     private val onStarted: () -> Unit,
     private val onCompleted: (Long) -> Unit,
     private val onStopped: () -> Unit,
-    private val onError: (String) -> Unit
+    private val onFailure: (String) -> Unit
 ) {
     private val appContext = context.applicationContext
     private val ids = AtomicLong(0L)
@@ -90,7 +90,7 @@ class PixelVoiceOutput(
             .getOrDefault(TextToSpeech.ERROR)
         if (result == TextToSpeech.ERROR) {
             activeUtteranceId = null
-            onError("Android could not start Pixel speech output.")
+            onFailure("Android could not start Pixel speech output.")
         }
     }
 
@@ -138,13 +138,13 @@ class PixelVoiceOutput(
         override fun onError(utteranceId: String?) {
             if (utteranceId != activeUtteranceId) return
             activeUtteranceId = null
-            onError("Android reported an error while Pixel was speaking.")
+            onFailure("Android reported an error while Pixel was speaking.")
         }
 
         override fun onError(utteranceId: String?, errorCode: Int) {
             if (utteranceId != activeUtteranceId) return
             activeUtteranceId = null
-            onError("Android speech output failed (error $errorCode).")
+            onFailure("Android speech output failed (error $errorCode).")
         }
     }
 }
