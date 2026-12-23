@@ -1074,11 +1074,11 @@ private fun PixelHome() {
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it; registerActivity() },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                         label = { Text("Message Pixel") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1093,11 +1093,10 @@ private fun PixelHome() {
                             unfocusedContainerColor = Color(0xFF45474B)
                         )
                     )
-                    Spacer(Modifier.height(8.dp))
                     PixelButton(
                         onClick = { registerActivity(); submitPrompt(draft) },
                         enabled = draft.isNotBlank(),
-                        modifier = Modifier.width(132.dp),
+                        modifier = Modifier.width(88.dp),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF303134),
@@ -1109,11 +1108,11 @@ private fun PixelHome() {
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("PIXEL LIBRARY", color = Color.White, fontSize = 13.sp)
-                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = pdfSearchQuery,
                         onValueChange = { pdfSearchQuery = it; registerActivity() },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                         label = { Text("Search indexed documents") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1128,11 +1127,10 @@ private fun PixelHome() {
                             unfocusedContainerColor = Color(0xFF45474B)
                         )
                     )
-                    Spacer(Modifier.height(8.dp))
                     PixelButton(
                         onClick = { searchPdfs() },
                         enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup,
-                        modifier = Modifier.width(132.dp),
+                        modifier = Modifier.width(88.dp),
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color(0xFF303134),
@@ -1239,7 +1237,7 @@ private fun SettingsPanel(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 7.dp)
-            .background(Color(0xFF303134), RoundedCornerShape(14.dp))
+            .background(Color.Black, RoundedCornerShape(14.dp))
             .border(1.dp, Color.White, RoundedCornerShape(14.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp),
