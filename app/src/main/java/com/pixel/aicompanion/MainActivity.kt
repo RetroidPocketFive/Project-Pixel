@@ -1,10 +1,12 @@
 package com.pixel.aicompanion
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Debug
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -16,6 +18,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,15 +103,29 @@ private fun PixelHome() {
     var sleepMode by remember { mutableStateOf(false) }
     val screenAlpha by animateFloatAsState(targetValue = if (sleepMode) 0.22f else 1f, animationSpec = tween(1800), label = "sleepScreenDim")
     val faceAlpha by animateFloatAsState(targetValue = if (sleepMode) 0f else 1f, animationSpec = tween(2200), label = "sleepFaceFade")
+    val debugLog = remember(context) { PixelDebugLog(context) }
+    val developmentLog = remember(context) { PixelDevelopmentLog(context) }
+    var showOptions by remember { mutableStateOf(false) }
     fun registerActivity() {
-        lastActivityAt = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        val idleDuration = (now - lastActivityAt).coerceAtLeast(0L)
+        val wasSleeping = sleepMode
+        lastActivityAt = now
         sleepMode = false
         if (interactionState == PixelInteractionState.BORED || interactionState == PixelInteractionState.SLEEPY) {
             interactionState = PixelInteractionState.IDLE
         }
+        if (wasSleeping) {
+            debugLog.record("UI", "sleep_wake_touch", "screen=" + if (showOptions) "options_settings" else "home")
+            developmentLog.uiEvent("wake_by_touch", if (showOptions) "options_settings" else "home", idleDuration)
+        } else if (showOptions) {
+            developmentLog.uiEvent("activity", "options_settings", idleDuration)
+        }
     }
-    var showOptions by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
+    var voiceOutputEnabled by remember { mutableStateOf(context.getSharedPreferences("pixel_voice_output", android.content.Context.MODE_PRIVATE).getBoolean("enabled", true)) }
+    var voiceOutputStatus by remember { mutableStateOf("Starting offline voice output...") }
+    var isSpeaking by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var voiceMessage by remember { mutableStateOf("Voice recognition stays on-device when an offline speech service is available.") }
     var engineReady by remember { mutableStateOf(false) }
@@ -116,10 +135,8 @@ private fun PixelHome() {
     var importedModelFile by remember { mutableStateOf<File?>(null) }
     var isLoadingLocalModel by remember { mutableStateOf(false) }
     var nativeModelReady by remember { mutableStateOf(false) }
-    val debugLog = remember(context) { PixelDebugLog(context) }
     var debugEnabled by remember { mutableStateOf(debugLog.enabled) }
     var showDiagnostics by remember { mutableStateOf(false) }
-    val developmentLog = remember(context) { PixelDevelopmentLog(context) }
     var developmentEnabled by remember { mutableStateOf(developmentLog.enabled) }
     var showDevelopmentLog by remember { mutableStateOf(false) }
     var lastInteractionTime by remember { mutableStateOf("") }
@@ -146,6 +163,36 @@ private fun PixelHome() {
     // Temporary development engine. It proves the app-to-engine connection;
     // it is not a real language model and must be replaced before user testing.
     val aiEngine = remember { FakePixelAiEngine() }
+
+    val voiceOutput = remember(context) {
+        PixelVoiceOutput(context, onReady = { ready, message ->
+            voiceOutputStatus = message
+            debugLog.record("VOICE_OUTPUT", "initialised", "ready=$ready; $message")
+            developmentLog.systemEvent(event = "voice_output_initialised", outcome = if (ready) "success" else "unavailable", detail = message)
+        }, onStarted = {
+            isSpeaking = true
+            interactionState = PixelInteractionState.RESPONDING
+            lastActivityAt = SystemClock.elapsedRealtime()
+            debugLog.record("VOICE_OUTPUT", "speech_started")
+            developmentLog.systemEvent(event = "voice_output_started", outcome = "success")
+        }, onCompleted = { durationMs ->
+            isSpeaking = false
+            voiceOutputStatus = "Pixel finished speaking."
+            debugLog.record("VOICE_OUTPUT", "speech_completed", "duration_ms=$durationMs")
+            developmentLog.systemEvent(event = "voice_output_completed", durationMs = durationMs, outcome = "success")
+        }, onStopped = {
+            isSpeaking = false
+            voiceOutputStatus = "Pixel stopped speaking."
+            debugLog.record("VOICE_OUTPUT", "speech_stopped")
+            developmentLog.systemEvent(event = "voice_output_stopped", outcome = "stopped")
+        }, onFailure = { message ->
+            isSpeaking = false
+            voiceOutputStatus = message
+            debugLog.record("ERROR", "voice_output_failed", message)
+            developmentLog.systemEvent(event = "voice_output_failed", outcome = "failed", detail = message)
+        })
+    }
+    DisposableEffect(voiceOutput) { onDispose { voiceOutput.shutdown() } }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -253,6 +300,7 @@ private fun PixelHome() {
                         conversation = conversation + "Pixel: $answer"
                         voiceMessage = "Answered by the local model. No network connection was used."
                         interactionState = PixelInteractionState.RESPONDING
+                        if (voiceOutputEnabled) voiceOutput.speak(answer)
                     },
                     onFailure = { error ->
                         val elapsedMs = SystemClock.elapsedRealtime() - generationStartedAt
@@ -292,6 +340,7 @@ private fun PixelHome() {
                             conversation = conversation + "Pixel: $answer"
                             voiceMessage = "Test engine replied. This is a placeholder, not an AI-generated answer."
                             interactionState = PixelInteractionState.RESPONDING
+                            if (voiceOutputEnabled) voiceOutput.speak(answer.toString())
                         }
                     }
                 }
@@ -299,15 +348,46 @@ private fun PixelHome() {
         }
     }
 
+    fun memorySnapshot(): String {
+        val runtime = Runtime.getRuntime()
+        val javaHeapUsedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
+        val nativeHeapMb = Debug.getNativeHeapAllocatedSize() / (1024 * 1024)
+        val processPssMb = Debug.getPss() / 1024
+        val memoryInfo = ActivityManager.MemoryInfo()
+        val activityManager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? ActivityManager
+        activityManager?.getMemoryInfo(memoryInfo)
+        val availableRamMb = if (activityManager != null) memoryInfo.availMem / (1024 * 1024) else -1L
+        return "java_heap_used_mb=${javaHeapUsedMb}; native_heap_allocated_mb=${nativeHeapMb}; process_pss_mb=${processPssMb}; system_available_ram_mb=${availableRamMb}; low_memory=${memoryInfo.lowMemory}"
+    }
+
+    fun sourceFileSize(uri: Uri): Long? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) cursor.getLong(sizeColumn) else null
+            } else null
+        }
+    }.getOrNull()
+
     fun indexPdf(file: PixelFolderFile) {
         scope.launch {
+            val startedAt = SystemClock.elapsedRealtime()
+            val sourceSize = sourceFileSize(file.uri)
+            var stage = "start"
+            var copiedBytes = 0L
+            debugLog.record("PDF", "index_button_pressed", "file=${file.name}; model_loaded=${nativeModelReady}; size_bytes=${sourceSize ?: "unknown"}; ${memorySnapshot()}")
+            developmentLog.documentPipelineEvent("index_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, memoryDetail = memorySnapshot())
             if (nativeModelReady) {
-                pdfStatus = "Unload the local model before indexing a PDF. This reduces memory use on this 4 GB phone."
+                pdfStatus = "Unload the local model before indexing a PDF. This reduces memory use."
+                debugLog.record("PDF", "index_blocked_model_loaded", "file=${file.name}")
+                developmentLog.documentPipelineEvent("index_blocked", "pdf", file.name, "model_check", sourceFileSizeBytes = sourceSize, outcome = "blocked", error = "Local model is loaded")
                 return@launch
             }
             isIndexingPdf = true
-            pdfStatus = "Extracting text from ${file.name}..."
+            pdfStatus = "Preparing ${file.name}..."
             try {
+                stage = "copy_source"
+                developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, memoryDetail = memorySnapshot())
                 val extraction = withContext(Dispatchers.IO) {
                     val temporaryPdf = File(context.cacheDir, "pixel-import-${System.currentTimeMillis()}.pdf")
                     try {
@@ -316,28 +396,41 @@ private fun PixelHome() {
                         input.use { source ->
                             temporaryPdf.outputStream().use { output ->
                                 val buffer = ByteArray(8192)
-                                var totalBytes = 0L
                                 while (true) {
                                     val count = source.read(buffer)
                                     if (count < 0) break
-                                    totalBytes += count
-                                    require(totalBytes <= PixelPdfReader.MAX_FILE_BYTES) {
+                                    copiedBytes += count
+                                    require(copiedBytes <= PixelPdfReader.MAX_FILE_BYTES) {
                                         "This first PDF reader supports files up to 40 MB."
                                     }
                                     output.write(buffer, 0, count)
                                 }
                             }
                         }
+                        debugLog.record("PDF", "source_copy_completed", "file=${file.name}; bytes=${copiedBytes}")
+                        developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, outcome = "success", memoryDetail = memorySnapshot())
+                        stage = "extract_pdf"
+                        developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, memoryDetail = memorySnapshot())
                         PixelPdfReader.extract(context, temporaryPdf)
                     } finally {
                         temporaryPdf.delete()
                     }
                 }
+                val extractionDuration = SystemClock.elapsedRealtime() - startedAt
+                debugLog.record("PDF", "extraction_completed", "file=${file.name}; pages=${extraction.pageCount}; chunks=${extraction.chunks.size}; chars=${extraction.extractedCharacters}; bytes=${copiedBytes}; duration_ms=${extractionDuration}")
+                developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, "extract_pdf", sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = extractionDuration, pageCount = extraction.pageCount, chunkCount = extraction.chunks.size, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "pages_without_selectable_text=${extraction.pagesWithoutSelectableText}", memoryDetail = memorySnapshot())
+
+                stage = "save_database"
+                developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, pageCount = extraction.pageCount, chunkCount = extraction.chunks.size, memoryDetail = memorySnapshot())
                 val chunkCount = withContext(Dispatchers.IO) {
                     documentStore.indexPdf(file.name, extraction, sourceUri = file.uri.toString())
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 val stored = libraryDocuments.firstOrNull { it.name == file.name }
+                debugLog.record("PDF", "database_save_completed", "file=${file.name}; chunks=${chunkCount}; document_found=${stored != null}; library_count=${libraryDocuments.size}")
+                developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.pageCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = if (stored != null) "success" else "catalogue_entry_missing", memoryDetail = memorySnapshot())
+
+                stage = "export_markdown"
                 val exportStatus = if (stored == null) {
                     " Internal index saved, but Pixel could not locate its catalogue entry for export."
                 } else {
@@ -349,20 +442,36 @@ private fun PixelHome() {
                     }
                     exportResult.fold(
                         onSuccess = { " Saved extracted text to $it." },
-                        onFailure = { " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing." }
+                        onFailure = {
+                            debugLog.record("PDF", "markdown_export_failed", "file=${file.name}; ${it.message ?: "unknown"}")
+                            " Internal index saved, but folder export failed: ${it.message ?: "write permission unavailable"}. Re-select the folder and allow editing."
+                        }
                     )
                 }
                 pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}.$exportStatus"
                 debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
+                developmentLog.documentPipelineEvent("index_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.pageCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "library_document_count=${libraryDocuments.size}; export_status=$exportStatus", memoryDetail = memorySnapshot())
                 developmentLog.documentEvent(
                     event = "indexed",
                     document = file.name,
                     matches = chunkCount,
                     detail = "pages=${extraction.pageCount}; extracted_characters=${extraction.extractedCharacters}; pages_without_text=${extraction.pagesWithoutSelectableText}"
                 )
+            } catch (error: OutOfMemoryError) {
+                val message = "Not enough memory to index this PDF. Close other apps and try again with a smaller file."
+                pdfStatus = message
+                debugLog.record("ERROR", "pdf_index_out_of_memory", "file=${file.name}; stage=${stage}; bytes_copied=${copiedBytes}; ${memorySnapshot()}")
+                developmentLog.documentPipelineEvent("index_failed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, outcome = "out_of_memory", error = message, memoryDetail = memorySnapshot())
+            } catch (error: OutOfMemoryError) {
+                val message = "Not enough memory to index this EPUB. Close other apps and try again with a smaller file."
+                pdfStatus = message
+                debugLog.record("ERROR", "epub_index_out_of_memory", "file=${file.name}; stage=${stage}; bytes_copied=${copiedBytes}; ${memorySnapshot()}")
+                developmentLog.documentPipelineEvent("index_failed", "epub", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, outcome = "out_of_memory", error = message, memoryDetail = memorySnapshot())
             } catch (error: Exception) {
-                pdfStatus = error.message ?: "Pixel could not read this PDF."
-                debugLog.record("ERROR", "pdf_index_failed", "file=${file.name}; ${error.message ?: error.javaClass.simpleName}")
+                val message = error.message ?: error.javaClass.simpleName
+                pdfStatus = message
+                debugLog.record("ERROR", "pdf_index_failed", "file=${file.name}; stage=${stage}; bytes_copied=${copiedBytes}; ${message}")
+                developmentLog.documentPipelineEvent("index_failed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, outcome = "failed", error = message, memoryDetail = memorySnapshot())
             } finally {
                 isIndexingPdf = false
             }
@@ -371,13 +480,23 @@ private fun PixelHome() {
 
     fun indexEpub(file: PixelFolderFile) {
         scope.launch {
+            val startedAt = SystemClock.elapsedRealtime()
+            val sourceSize = sourceFileSize(file.uri)
+            var stage = "start"
+            var copiedBytes = 0L
+            debugLog.record("EPUB", "index_button_pressed", "file=${file.name}; model_loaded=${nativeModelReady}; size_bytes=${sourceSize ?: "unknown"}")
+            developmentLog.documentPipelineEvent("index_started", "epub", file.name, stage, sourceFileSizeBytes = sourceSize)
             if (nativeModelReady) {
-                pdfStatus = "Unload the local model before indexing an EPUB. This reduces memory use on this 4 GB phone."
+                pdfStatus = "Unload the local model before indexing an EPUB. This reduces memory use."
+                debugLog.record("EPUB", "index_blocked_model_loaded", "file=${file.name}")
+                developmentLog.documentPipelineEvent("index_blocked", "epub", file.name, "model_check", sourceFileSizeBytes = sourceSize, outcome = "blocked", error = "Local model is loaded")
                 return@launch
             }
             isIndexingPdf = true
-            pdfStatus = "Extracting chapters from ${file.name}..."
+            pdfStatus = "Preparing ${file.name}..."
             try {
+                stage = "copy_source"
+                developmentLog.documentPipelineEvent("stage_started", "epub", file.name, stage, sourceFileSizeBytes = sourceSize)
                 val extraction = withContext(Dispatchers.IO) {
                     val temporaryEpub = File(context.cacheDir, "pixel-import-${System.currentTimeMillis()}.epub")
                     try {
@@ -386,23 +505,27 @@ private fun PixelHome() {
                         input.use { source ->
                             temporaryEpub.outputStream().use { output ->
                                 val buffer = ByteArray(8192)
-                                var totalBytes = 0L
                                 while (true) {
                                     val count = source.read(buffer)
                                     if (count < 0) break
-                                    totalBytes += count
-                                    require(totalBytes <= PixelEpubReader.MAX_FILE_BYTES) {
+                                    copiedBytes += count
+                                    require(copiedBytes <= PixelEpubReader.MAX_FILE_BYTES) {
                                         "This first EPUB reader supports files up to 30 MB."
                                     }
                                     output.write(buffer, 0, count)
                                 }
                             }
                         }
+                        debugLog.record("EPUB", "source_copy_completed", "file=${file.name}; bytes=${copiedBytes}")
+                        developmentLog.documentPipelineEvent("stage_completed", "epub", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, outcome = "success")
+                        stage = "extract_epub"
+                        developmentLog.documentPipelineEvent("stage_started", "epub", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, memoryDetail = memorySnapshot())
                         PixelEpubReader.extract(temporaryEpub)
                     } finally {
                         temporaryEpub.delete()
                     }
                 }
+                stage = "save_database"
                 val adapted = PixelPdfExtraction(
                     pageCount = extraction.chapterCount,
                     chunks = extraction.chunks,
@@ -430,6 +553,7 @@ private fun PixelHome() {
                 }
                 pdfStatus = "Indexed EPUB ${file.name}: ${extraction.chapterCount} chapters, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Title: ${extraction.title}. Author: ${extraction.author.ifBlank { "not supplied" }}.$exportStatus"
                 debugLog.record("EPUB", "indexed", "chapters=${extraction.chapterCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
+                developmentLog.documentPipelineEvent("index_completed", "epub", file.name, "export_markdown", sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.chapterCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "library_document_count=${libraryDocuments.size}; title=${extraction.title}", memoryDetail = memorySnapshot())
                 developmentLog.documentEvent(
                     event = "epub_indexed",
                     document = file.name,
@@ -437,8 +561,10 @@ private fun PixelHome() {
                     detail = "chapters=${extraction.chapterCount}; title=${extraction.title}; extracted_characters=${extraction.extractedCharacters}"
                 )
             } catch (error: Exception) {
-                pdfStatus = error.message ?: "Pixel could not read this EPUB."
-                debugLog.record("ERROR", "epub_index_failed", "file=${file.name}; ${error.message ?: error.javaClass.simpleName}")
+                val message = error.message ?: error.javaClass.simpleName
+                pdfStatus = message
+                debugLog.record("ERROR", "epub_index_failed", "file=${file.name}; stage=${stage}; bytes_copied=${copiedBytes}; ${message}")
+                developmentLog.documentPipelineEvent("index_failed", "epub", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, outcome = "failed", error = message)
             } finally {
                 isIndexingPdf = false
             }
@@ -668,9 +794,14 @@ private fun PixelHome() {
             }
             PixelInteractionState.SLEEPY -> {
                 delay(IDLE_TIMEOUT_MS)
-                if (SystemClock.elapsedRealtime() - lastActivityAt >= IDLE_TIMEOUT_MS * 3) sleepMode = true
+                if (SystemClock.elapsedRealtime() - lastActivityAt >= IDLE_TIMEOUT_MS * 3) {
+                    sleepMode = true
+                    debugLog.record("UI", "sleep_entered", "screen=" + if (showOptions) "options_settings" else "home")
+                    developmentLog.uiEvent("sleep_entered", if (showOptions) "options_settings" else "home", SystemClock.elapsedRealtime() - lastActivityAt)
+                }
             }
             PixelInteractionState.RESPONDING, PixelInteractionState.ERROR -> {
+                if (interactionState == PixelInteractionState.RESPONDING) while (isSpeaking) delay(100)
                 delay(RETURN_TO_IDLE_MS)
                 interactionState = PixelInteractionState.IDLE
                 lastActivityAt = SystemClock.elapsedRealtime()
@@ -708,7 +839,17 @@ private fun PixelHome() {
         )
     }
 
-    Surface(Modifier.fillMaxSize().graphicsLayer { alpha = screenAlpha }, color = Color.Black) {
+    Surface(
+        Modifier.fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    registerActivity()
+                }
+            }
+            .graphicsLayer { alpha = screenAlpha },
+        color = Color.Black
+    ) {
         Column(
             modifier = Modifier.fillMaxSize()
                 .then(if (showOptions) Modifier.verticalScroll(rememberScrollState()) else Modifier)
@@ -722,6 +863,22 @@ private fun PixelHome() {
                 Text("Manage Pixel's existing features and configuration.", color = Color.LightGray, fontSize = 11.sp)
                 PixelButton(onClick = { showOptions = false }) { Text("Back to Pixel") }
                 Spacer(Modifier.height(8.dp))
+            SettingsPanel(title = "VOICE OUTPUT", description = "Pixel reads answers aloud using an installed offline Android speech voice.") {
+                Text(voiceOutputStatus, color = Color.LightGray, fontSize = 10.sp)
+                PixelButton(onClick = {
+                    voiceOutputEnabled = !voiceOutputEnabled
+                    context.getSharedPreferences("pixel_voice_output", android.content.Context.MODE_PRIVATE).edit().putBoolean("enabled", voiceOutputEnabled).apply()
+                    if (!voiceOutputEnabled) { voiceOutput.stop(); voiceOutputStatus = "Spoken responses are off." }
+                    else voiceOutputStatus = "Spoken responses are on. " + voiceOutput.availabilityMessage()
+                    debugLog.record("VOICE_OUTPUT", "setting_changed", "enabled=$voiceOutputEnabled")
+                    developmentLog.systemEvent(event = "voice_output_setting_changed", outcome = if (voiceOutputEnabled) "enabled" else "disabled")
+                }) { Text(if (voiceOutputEnabled) "Turn spoken responses off" else "Turn spoken responses on") }
+                PixelButton(onClick = {
+                    val latest = conversation.lastOrNull { it.startsWith("Pixel: ") }?.removePrefix("Pixel: ").orEmpty()
+                    if (latest.isNotBlank()) voiceOutput.speak(latest)
+                }, enabled = voiceOutputEnabled && conversation.any { it.startsWith("Pixel: ") }) { Text("Replay last answer") }
+                PixelButton(onClick = { voiceOutput.stop() }, enabled = isSpeaking) { Text("Stop speaking") }
+            }
             SettingsPanel(title = "VOICE & INTERACTION", description = "Microphone input and on-device speech recognition.") {
                 PixelButton(
                     onClick = {
@@ -738,6 +895,65 @@ private fun PixelHome() {
                 Text(voiceMessage, color = Color.LightGray, fontSize = 10.sp)
                 if (transcript.isNotBlank()) Text("Heard: $transcript", color = Color.White, fontSize = 11.sp)
             }
+            SettingsPanel(title = "PIXEL FOLDER ACCESS", description = "Choose and manage the single folder used by Pixel.") {
+            Text("FOLDER ACCESS", color = Color.White, fontSize = 14.sp)
+            Text(folderStatus, color = Color.LightGray, fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PixelButton(
+                    onClick = { folderPicker.launch(folderAccess.savedUri()) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+                ) { Text("Choose Pixel Folder", color = Color.White) }
+                PixelButton(
+                    onClick = {
+                        folderAccess.revoke()
+                        folderFiles = emptyList()
+                        folderPreview = ""
+                        folderStatus = "Folder access revoked."
+                        debugLog.record("FOLDER", "permission_revoked")
+                    },
+                    enabled = folderAccess.savedUri() != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+                ) { Text("Revoke", color = Color.White) }
+            }
+            folderFiles.forEach { file ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(file.name, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    PixelButton(
+                        onClick = {
+                            when {
+                                file.name.endsWith(".pdf", ignoreCase = true) -> indexPdf(file)
+                                file.name.endsWith(".epub", ignoreCase = true) -> indexEpub(file)
+                                else -> runCatching {
+                                    folderPreview = folderAccess.readText(file)
+                                    folderStatus = "Read ${file.name} (${folderPreview.length} characters)."
+                                    debugLog.record("FOLDER", "file_read", "name=${file.name}; chars=${folderPreview.length}")
+                                }.onFailure {
+                                    folderStatus = it.message ?: "Could not read this file."
+                                    debugLog.record("ERROR", "file_read_failed", it.message ?: "unknown")
+                                }
+                            }
+                        },
+                        enabled = !isIndexingPdf
+                    ) {
+                        Text(
+                            when {
+                                file.name.endsWith(".pdf", ignoreCase = true) -> "Index PDF"
+                                file.name.endsWith(".epub", ignoreCase = true) -> "Index EPUB"
+                                else -> "Read"
+                            }
+                        )
+                    }
+                }
+            }
+            if (folderPreview.isNotBlank()) {
+                Text(folderPreview.take(1200), color = Color.LightGray, fontSize = 10.sp)
+                PixelButton(onClick = {
+                    submitPrompt("Use this short excerpt from the selected file to answer. File content:\\n${folderPreview.take(500)}\\n\\nPlease summarise the information.")
+                }) { Text("Ask Pixel to summarise") }
+            }
+
+            }
+            Spacer(Modifier.height(14.dp))
             SettingsPanel(title = "LOCAL AI MODEL", description = "Import, load and manage the local language model.") {
             Text("LOCAL AI MODEL", color = Color.White, fontSize = 14.sp)
             Text(modelMessage, color = Color.LightGray, fontSize = 11.sp)
@@ -802,65 +1018,6 @@ private fun PixelHome() {
             )
             }
             Spacer(Modifier.height(14.dp))
-            SettingsPanel(title = "PIXEL FOLDER ACCESS", description = "Choose and manage the single folder used by Pixel.") {
-            Text("FOLDER ACCESS", color = Color.White, fontSize = 14.sp)
-            Text(folderStatus, color = Color.LightGray, fontSize = 11.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PixelButton(
-                    onClick = { folderPicker.launch(folderAccess.savedUri()) },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
-                ) { Text("Choose Pixel Folder", color = Color.White) }
-                PixelButton(
-                    onClick = {
-                        folderAccess.revoke()
-                        folderFiles = emptyList()
-                        folderPreview = ""
-                        folderStatus = "Folder access revoked."
-                        debugLog.record("FOLDER", "permission_revoked")
-                    },
-                    enabled = folderAccess.savedUri() != null,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
-                ) { Text("Revoke", color = Color.White) }
-            }
-            folderFiles.forEach { file ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(file.name, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    PixelButton(
-                        onClick = {
-                            when {
-                                file.name.endsWith(".pdf", ignoreCase = true) -> indexPdf(file)
-                                file.name.endsWith(".epub", ignoreCase = true) -> indexEpub(file)
-                                else -> runCatching {
-                                    folderPreview = folderAccess.readText(file)
-                                    folderStatus = "Read ${file.name} (${folderPreview.length} characters)."
-                                    debugLog.record("FOLDER", "file_read", "name=${file.name}; chars=${folderPreview.length}")
-                                }.onFailure {
-                                    folderStatus = it.message ?: "Could not read this file."
-                                    debugLog.record("ERROR", "file_read_failed", it.message ?: "unknown")
-                                }
-                            }
-                        },
-                        enabled = !isIndexingPdf
-                    ) {
-                        Text(
-                            when {
-                                file.name.endsWith(".pdf", ignoreCase = true) -> "Index PDF"
-                                file.name.endsWith(".epub", ignoreCase = true) -> "Index EPUB"
-                                else -> "Read"
-                            }
-                        )
-                    }
-                }
-            }
-            if (folderPreview.isNotBlank()) {
-                Text(folderPreview.take(1200), color = Color.LightGray, fontSize = 10.sp)
-                PixelButton(onClick = {
-                    submitPrompt("Use this short excerpt from the selected file to answer. File content:\\n${folderPreview.take(500)}\\n\\nPlease summarise the information.")
-                }) { Text("Ask Pixel to summarise") }
-            }
-
-            }
-            Spacer(Modifier.height(14.dp))
             SettingsPanel(title = "PIXEL DOCUMENT LIBRARY", description = "Search, organise, export and back up your documents.") {
             Text("PIXEL DOCUMENT LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
             Text(
@@ -882,7 +1039,8 @@ private fun PixelHome() {
             Text("Restore replaces the current Pixel Library. Pixel validates the backup first and keeps a rollback copy until the replacement is installed.", color = Color.LightGray, fontSize = 10.sp)
             Text(libraryBackupStatus, color = Color.LightGray, fontSize = 10.sp)
             Text(pdfStatus, color = Color.LightGray, fontSize = 11.sp)
-            Text("DOCUMENT LIBRARY (${libraryDocuments.size})", color = Color.White, fontSize = 12.sp)
+            Text("SUCCESSFULLY INDEXED DOCUMENTS: ${libraryDocuments.size}", color = Color.White, fontSize = 12.sp)
+            Text("Indexed documents", color = Color.LightGray, fontSize = 10.sp)
             if (libraryDocuments.isEmpty()) {
                 Text("No documents indexed yet.", color = Color.LightGray, fontSize = 10.sp)
             }
@@ -1207,6 +1365,18 @@ private fun PixelHome() {
                     } else {
                         conversation.takeLast(8).forEach { line ->
                             Text(line, color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
+                val latestAssistantAnswer = conversation.lastOrNull { it.startsWith("Pixel: ") }
+                    ?.removePrefix("Pixel: ").orEmpty()
+                if (latestAssistantAnswer.isNotBlank() && voiceOutputEnabled) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PixelButton(onClick = { voiceOutput.speak(latestAssistantAnswer) }, modifier = Modifier.weight(1f)) {
+                            Text("Replay answer")
+                        }
+                        PixelButton(onClick = { voiceOutput.stop() }, modifier = Modifier.weight(1f), enabled = isSpeaking) {
+                            Text("Stop speaking")
                         }
                     }
                 }

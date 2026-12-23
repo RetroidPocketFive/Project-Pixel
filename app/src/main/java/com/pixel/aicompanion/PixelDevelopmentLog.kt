@@ -87,6 +87,55 @@ class PixelDevelopmentLog(context: Context) {
     }
 
     @Synchronized
+    fun documentPipelineEvent(
+        event: String,
+        format: String,
+        document: String,
+        stage: String,
+        sourceFileSizeBytes: Long? = null,
+        bytesCopied: Long? = null,
+        durationMs: Long? = null,
+        pageCount: Int? = null,
+        chunkCount: Int? = null,
+        extractedCharacters: Int? = null,
+        outcome: String? = null,
+        error: String? = null,
+        detail: String? = null,
+        memoryDetail: String? = null
+    ) {
+        if (!enabled) return
+        append(JSONObject()
+            .put("type", "document_pipeline")
+            .put("time", timestamp())
+            .put("event", event)
+            .put("format", format)
+            .put("document", document)
+            .put("stage", stage)
+            .put("source_file_size_bytes", sourceFileSizeBytes ?: JSONObject.NULL)
+            .put("bytes_copied", bytesCopied ?: JSONObject.NULL)
+            .put("duration_ms", durationMs ?: JSONObject.NULL)
+            .put("page_count", pageCount ?: JSONObject.NULL)
+            .put("chunk_count", chunkCount ?: JSONObject.NULL)
+            .put("extracted_characters", extractedCharacters ?: JSONObject.NULL)
+            .put("outcome", outcome ?: JSONObject.NULL)
+            .put("error", error ?: JSONObject.NULL)
+            .put("detail", detail ?: JSONObject.NULL)
+            .put("memory", memoryDetail ?: JSONObject.NULL))
+    }
+
+    @Synchronized
+    fun uiEvent(event: String, screen: String, idleDurationMs: Long? = null, detail: String? = null) {
+        if (!enabled) return
+        append(JSONObject()
+            .put("type", "ui")
+            .put("time", timestamp())
+            .put("event", event)
+            .put("screen", screen)
+            .put("idle_duration_ms", idleDurationMs ?: JSONObject.NULL)
+            .put("detail", detail ?: JSONObject.NULL))
+    }
+
+    @Synchronized
     fun feedback(interactionTime: String, rating: String, comment: String = "") {
         if (!enabled) return
         append(JSONObject()

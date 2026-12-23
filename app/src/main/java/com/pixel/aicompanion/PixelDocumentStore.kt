@@ -197,17 +197,22 @@ class PixelDocumentStore(context: Context) :
         require(deleted == 1) { "Pixel could not find that document in its library." }
     }
 
-    /** All search terms must occur in a passage. Search usage updates the document's access statistics. */
+    /**
+     * Search for relevant passages. Meaningful query terms are matched with OR,
+     * then passages that contain more terms are ranked first. This supports
+     * natural questions without requiring every question word to appear in a
+     * single passage.
+     */
     fun search(query: String, limit: Int = 12): List<PixelDocumentSearchResult> {
-        val terms = query.trim().split(Regex("\\s+"))
-            .map { it.trim() }
-            .filter { it.length >= 2 }
-            .distinct()
-            .take(6)
+        val terms = PixelDocumentSearchQuery.terms(query)
         if (terms.isEmpty()) return emptyList()
 
-        val selection = terms.joinToString(" AND ") { "chunks.text LIKE ?" }
-        val args = terms.map { "%$it%" }.toTypedArray()
+        val selection = terms.joinToString(" OR ") { "chunks.text LIKE ?" }
+        val score = terms.joinToString(" + ") {
+            "(CASE WHEN chunks.text LIKE ? THEN 1 ELSE 0 END)"
+        }
+        val patterns = terms.map { "%$it%" }
+        val args = (patterns + patterns).toTypedArray()
         val results = mutableListOf<PixelDocumentSearchResult>()
         val matchedDocumentIds = linkedSetOf<Long>()
         readableDatabase.rawQuery(
@@ -215,8 +220,9 @@ class PixelDocumentStore(context: Context) :
                FROM chunks
                INNER JOIN documents ON documents.id = chunks.document_id
                WHERE $selection
-               ORDER BY documents.priority ASC, documents.imported_at DESC,
-                        chunks.page_number ASC, chunks.chunk_index ASC
+               ORDER BY ($score) DESC, documents.priority ASC,
+                        documents.imported_at DESC, chunks.page_number ASC,
+                        chunks.chunk_index ASC
                LIMIT ${limit.coerceIn(1, 30)}""".trimIndent(),
             args
         ).use { cursor ->
