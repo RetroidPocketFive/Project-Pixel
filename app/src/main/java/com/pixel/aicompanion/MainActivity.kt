@@ -1266,12 +1266,7 @@ private fun PixelButton(
         modifier = modifier.height(48.dp).border(1.dp, Color.White, shape),
         enabled = enabled,
         shape = shape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = Color(0xFF303134),
-            contentColor = Color.White,
-            disabledContainerColor = Color(0xFF303134),
-            disabledContentColor = Color(0xFF888888)
-        ).let { colors },
+        colors = colors,
         content = content
     )
 }
