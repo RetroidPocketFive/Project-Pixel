@@ -185,7 +185,7 @@ private fun PixelHome() {
             voiceOutputStatus = "Pixel stopped speaking."
             debugLog.record("VOICE_OUTPUT", "speech_stopped")
             developmentLog.systemEvent(event = "voice_output_stopped", outcome = "stopped")
-        }, onError = { message ->
+        }, onFailure = { message ->
             isSpeaking = false
             voiceOutputStatus = message
             debugLog.record("ERROR", "voice_output_failed", message)
@@ -1365,6 +1365,18 @@ private fun PixelHome() {
                     } else {
                         conversation.takeLast(8).forEach { line ->
                             Text(line, color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
+                val latestAssistantAnswer = conversation.lastOrNull { it.startsWith("Pixel: ") }
+                    ?.removePrefix("Pixel: ").orEmpty()
+                if (latestAssistantAnswer.isNotBlank() && voiceOutputEnabled) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PixelButton(onClick = { voiceOutput.speak(latestAssistantAnswer) }, modifier = Modifier.weight(1f)) {
+                            Text("Replay answer")
+                        }
+                        PixelButton(onClick = { voiceOutput.stop() }, modifier = Modifier.weight(1f), enabled = isSpeaking) {
+                            Text("Stop speaking")
                         }
                     }
                 }
