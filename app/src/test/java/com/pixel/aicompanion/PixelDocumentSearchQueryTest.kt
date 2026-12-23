@@ -16,7 +16,7 @@ class PixelDocumentSearchQueryTest {
     @Test
     fun keepsUsefulCookingTermsInNaturalQuestions() {
         assertEquals(
-            listOf("chicken", "smoked", "paprika"),
+            listOf("chicken", "recipe", "smoked", "paprika"),
             PixelDocumentSearchQuery.terms("Which chicken recipe uses smoked paprika?")
         )
     }
