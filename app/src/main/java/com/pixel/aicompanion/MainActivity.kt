@@ -14,11 +14,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,13 +34,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.material3.Button as Material3Button
+import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -81,6 +88,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @androidx.compose.runtime.Composable
 private fun PixelHome() {
     val context = LocalContext.current
@@ -684,7 +692,7 @@ private fun PixelHome() {
             title = { Text("Restore Pixel Library?") },
             text = { Text("This replaces the current document library with the selected backup. Pixel checks the SQLite integrity and database version first. Continue only if this is the backup you want.") },
             confirmButton = {
-                Button(onClick = {
+                PixelButton(onClick = {
                     val uri = selectedRestoreUri
                     showRestoreConfirmation = false
                     selectedRestoreUri = null
@@ -692,7 +700,7 @@ private fun PixelHome() {
                 }) { Text("Restore") }
             },
             dismissButton = {
-                Button(onClick = {
+                PixelButton(onClick = {
                     showRestoreConfirmation = false
                     selectedRestoreUri = null
                 }) { Text("Cancel") }
@@ -712,9 +720,10 @@ private fun PixelHome() {
                 Text("OPTIONS & SETTINGS", color = Color.White, fontSize = 20.sp)
                 Text("Pixel version: " + (context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Unknown"), color = Color.LightGray, fontSize = 12.sp)
                 Text("Manage Pixel's existing features and configuration.", color = Color.LightGray, fontSize = 11.sp)
-                Button(onClick = { showOptions = false }) { Text("Back to Pixel") }
+                PixelButton(onClick = { showOptions = false }) { Text("Back to Pixel") }
                 Spacer(Modifier.height(8.dp))
-                Button(
+            SettingsPanel(title = "VOICE & INTERACTION", description = "Microphone input and on-device speech recognition.") {
+                PixelButton(
                     onClick = {
                         if (voiceInput.isListening) {
                             voiceInput.stop()
@@ -724,20 +733,22 @@ private fun PixelHome() {
                             if (granted) voiceInput.start() else microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF303134))
                 ) { Text(if (voiceInput.isListening) "Finish speaking" else "Talk to Pixel", color = Color.White) }
                 Text(voiceMessage, color = Color.LightGray, fontSize = 10.sp)
                 if (transcript.isNotBlank()) Text("Heard: $transcript", color = Color.White, fontSize = 11.sp)
+            }
+            SettingsPanel(title = "LOCAL AI MODEL", description = "Import, load and manage the local language model.") {
             Text("LOCAL AI MODEL", color = Color.White, fontSize = 14.sp)
             Text(modelMessage, color = Color.LightGray, fontSize = 11.sp)
-            Button(
+            PixelButton(
                 onClick = { modelPicker.launch(arrayOf("*/*")) },
                 enabled = !isImportingModel,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
             ) {
                 Text(if (isImportingModel) "Importing..." else "Import GGUF model", color = Color.White)
             }
-            Button(
+            PixelButton(
                 onClick = {
                     val file = importedModelFile
                     if (file != null) {
@@ -773,7 +784,7 @@ private fun PixelHome() {
             ) {
                 Text(if (isLoadingLocalModel) "Loading model..." else "Load model (experimental)", color = Color.White)
             }
-            Button(
+            PixelButton(
                 onClick = {
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { LlamaNativeRuntime.unloadModel() } }
@@ -789,15 +800,17 @@ private fun PixelHome() {
                 color = Color.LightGray,
                 fontSize = 10.sp
             )
+            }
             Spacer(Modifier.height(14.dp))
+            SettingsPanel(title = "PIXEL FOLDER ACCESS", description = "Choose and manage the single folder used by Pixel.") {
             Text("FOLDER ACCESS", color = Color.White, fontSize = 14.sp)
             Text(folderStatus, color = Color.LightGray, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+                PixelButton(
                     onClick = { folderPicker.launch(folderAccess.savedUri()) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF555555))
                 ) { Text("Choose Pixel Folder", color = Color.White) }
-                Button(
+                PixelButton(
                     onClick = {
                         folderAccess.revoke()
                         folderFiles = emptyList()
@@ -812,7 +825,7 @@ private fun PixelHome() {
             folderFiles.forEach { file ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(file.name, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                    Button(
+                    PixelButton(
                         onClick = {
                             when {
                                 file.name.endsWith(".pdf", ignoreCase = true) -> indexPdf(file)
@@ -841,12 +854,14 @@ private fun PixelHome() {
             }
             if (folderPreview.isNotBlank()) {
                 Text(folderPreview.take(1200), color = Color.LightGray, fontSize = 10.sp)
-                Button(onClick = {
+                PixelButton(onClick = {
                     submitPrompt("Use this short excerpt from the selected file to answer. File content:\\n${folderPreview.take(500)}\\n\\nPlease summarise the information.")
                 }) { Text("Ask Pixel to summarise") }
             }
 
+            }
             Spacer(Modifier.height(14.dp))
+            SettingsPanel(title = "PIXEL DOCUMENT LIBRARY", description = "Search, organise, export and back up your documents.") {
             Text("PIXEL DOCUMENT LIBRARY AND SEARCH", color = Color.White, fontSize = 14.sp)
             Text(
                 "One selected Pixel Folder contains Import, Debug, SQLite Backup, Extracted Data, Export and Pixel settings. The live SQLite database remains private to the app; portable backups are saved in your folder.",
@@ -855,12 +870,12 @@ private fun PixelHome() {
             )
             Text(libraryLocationStatus, color = Color.LightGray, fontSize = 10.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(
+                PixelButton(
                     onClick = { saveLibraryDatabaseBackup() },
                     enabled = libraryAccess.savedUri() != null && !isSavingLibraryBackup && !isRestoringLibraryBackup && !isIndexingPdf
                 ) { Text(if (isSavingLibraryBackup) "Saving database..." else "Save SQLite backup") }
             }
-            Button(
+            PixelButton(
                 onClick = { libraryRestorePicker.launch(arrayOf("*/*")) },
                 enabled = !isSavingLibraryBackup && !isRestoringLibraryBackup && !isIndexingPdf
             ) { Text("Restore database backup") }
@@ -889,7 +904,7 @@ private fun PixelHome() {
                         fontSize = 10.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Button(
+                        PixelButton(
                             onClick = {
                                 scope.launch {
                                     pdfStatus = "Saving extracted text to the selected folder..."
@@ -908,7 +923,7 @@ private fun PixelHome() {
                             enabled = !isIndexingPdf && folderAccess.savedUri() != null
                         ) { Text("Export") }
                         PixelDataPriority.entries.forEach { priority ->
-                            Button(
+                            PixelButton(
                                 onClick = {
                                     scope.launch {
                                         withContext(Dispatchers.IO) {
@@ -929,19 +944,21 @@ private fun PixelHome() {
                 }
             }
             Spacer(Modifier.height(14.dp))
+            }
+            SettingsPanel(title = "DEBUG & DEVELOPMENT", description = "Optional diagnostics, private development capture and answer feedback.") {
             Text("DEBUG MODE", color = Color.White, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (debugEnabled) "Enabled" else "Disabled", color = Color.LightGray, modifier = Modifier.weight(1f))
-                Button(onClick = {
+                PixelButton(onClick = {
                     debugEnabled = !debugEnabled
                     debugLog.enabled = debugEnabled
                     debugLog.record("DEBUG", if (debugEnabled) "enabled" else "disabled")
                 }) { Text(if (debugEnabled) "Turn off" else "Turn on") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide log" else "View log") }
-                Button(onClick = { exportDiagnostics.launch("pixel-diagnostics.txt") }, enabled = debugEnabled) { Text("Export") }
-                Button(onClick = {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PixelButton(onClick = { showDiagnostics = !showDiagnostics }) { Text(if (showDiagnostics) "Hide log" else "View log") }
+                PixelButton(onClick = { exportDiagnostics.launch("pixel-diagnostics.txt") }, enabled = debugEnabled) { Text("Export") }
+                PixelButton(onClick = {
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             runCatching { folderAccess.writeDebugReport("pixel-diagnostics.txt", debugLog.exportFile().takeIf { it.exists() }?.readText().orEmpty(), false) }
@@ -949,7 +966,7 @@ private fun PixelHome() {
                         libraryLocationStatus = result.fold({ "Saved diagnostic report to $it." }, { "Could not save diagnostic report: " + (it.message ?: "unknown error") })
                     }
                 }, enabled = folderAccess.savedUri() != null && debugLog.exportFile().exists()) { Text("Save to Pixel Folder") }
-                Button(onClick = { debugLog.clear() }) { Text("Clear") }
+                PixelButton(onClick = { debugLog.clear() }) { Text("Clear") }
             }
             if (showDiagnostics) {
                 Text(debugLog.recent(), color = Color(0xFFBDBDBD), fontSize = 9.sp)
@@ -963,18 +980,18 @@ private fun PixelHome() {
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (developmentEnabled) "Development capture ON" else "Development capture OFF", color = Color.LightGray, modifier = Modifier.weight(1f))
-                Button(onClick = {
+                PixelButton(onClick = {
                     developmentEnabled = !developmentEnabled
                     developmentLog.enabled = developmentEnabled
                     debugLog.record("DEBUG", if (developmentEnabled) "development_capture_enabled" else "development_capture_disabled")
                 }) { Text(if (developmentEnabled) "Stop capture" else "Start capture") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(onClick = { showDevelopmentLog = !showDevelopmentLog }) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PixelButton(onClick = { showDevelopmentLog = !showDevelopmentLog }) {
                     Text(if (showDevelopmentLog) "Hide records" else "View records")
                 }
-                Button(onClick = { exportDevelopmentLog.launch("pixel-development.jsonl") }, enabled = developmentLog.exportFile().exists()) { Text("Export") }
-                Button(onClick = {
+                PixelButton(onClick = { exportDevelopmentLog.launch("pixel-development.jsonl") }, enabled = developmentLog.exportFile().exists()) { Text("Export") }
+                PixelButton(onClick = {
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
                             runCatching { folderAccess.writeDebugReport("pixel-development.jsonl", developmentLog.exportFile().takeIf { it.exists() }?.readText().orEmpty(), true) }
@@ -982,7 +999,7 @@ private fun PixelHome() {
                         libraryLocationStatus = result.fold({ "Saved development log to $it." }, { "Could not save development log: " + (it.message ?: "unknown error") })
                     }
                 }, enabled = folderAccess.savedUri() != null && developmentLog.exportFile().exists()) { Text("Save to Pixel Folder") }
-                Button(onClick = { developmentLog.clear() }) { Text("Clear records") }
+                PixelButton(onClick = { developmentLog.clear() }) { Text("Clear records") }
             }
             if (showDevelopmentLog) {
                 Text(developmentLog.recent(), color = Color(0xFFBDBDBD), fontSize = 9.sp)
@@ -995,7 +1012,7 @@ private fun PixelHome() {
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     listOf("Useful", "Partly right", "Incorrect", "Hallucination", "Misunderstood").forEach { rating ->
-                        Button(onClick = {
+                        PixelButton(onClick = {
                             developmentLog.feedback(lastInteractionTime, rating)
                             debugLog.record("FEEDBACK", "answer_rated", rating)
                         }) { Text(rating, fontSize = 9.sp) }
@@ -1004,12 +1021,14 @@ private fun PixelHome() {
             }
 
             Spacer(Modifier.height(8.dp))
+            }
+            SettingsPanel(title = "FACE STATE PREVIEW", description = "Developer preview for testing Pixel expression states.") {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 PixelInteractionState.entries.forEach { option ->
-                    Button(
+                    PixelButton(
                         onClick = { interactionState = option },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (interactionState == option) Color(0xFF777777) else Color(0xFF353535),
@@ -1021,6 +1040,7 @@ private fun PixelHome() {
                 }
             }
             Spacer(Modifier.height(8.dp))
+            }
             } else {
                 Box(
                     modifier = Modifier.fillMaxWidth()
@@ -1054,7 +1074,7 @@ private fun PixelHome() {
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it; registerActivity() },
@@ -1069,16 +1089,27 @@ private fun PixelHome() {
                             unfocusedBorderColor = Color.Gray,
                             focusedLabelColor = Color.LightGray,
                             unfocusedLabelColor = Color.LightGray,
-                            focusedContainerColor = Color(0xFF303134),
-                            unfocusedContainerColor = Color(0xFF303134)
+                            focusedContainerColor = Color(0xFF45474B),
+                            unfocusedContainerColor = Color(0xFF45474B)
                         )
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = { registerActivity(); submitPrompt(draft) }, enabled = draft.isNotBlank()) { Text("Send") }
+                    PixelButton(
+                        onClick = { registerActivity(); submitPrompt(draft) },
+                        enabled = draft.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        buttonHeight = 56.dp,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF303134),
+                            contentColor = Color.White,
+                            disabledContainerColor = Color(0xFF303134),
+                            disabledContentColor = Color(0xFF888888)
+                        )
+                    ) { Text("Send") }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("PIXEL LIBRARY", color = Color.White, fontSize = 13.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = pdfSearchQuery,
                         onValueChange = { pdfSearchQuery = it; registerActivity() },
@@ -1093,14 +1124,22 @@ private fun PixelHome() {
                             unfocusedBorderColor = Color.Gray,
                             focusedLabelColor = Color.LightGray,
                             unfocusedLabelColor = Color.LightGray,
-                            focusedContainerColor = Color(0xFF303134),
-                            unfocusedContainerColor = Color(0xFF303134)
+                            focusedContainerColor = Color(0xFF45474B),
+                            unfocusedContainerColor = Color(0xFF45474B)
                         )
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Button(
+                    PixelButton(
                         onClick = { searchPdfs() },
-                        enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup
+                        enabled = pdfSearchQuery.isNotBlank() && !isIndexingPdf && !isRestoringLibraryBackup,
+                        modifier = Modifier.weight(1f),
+                        buttonHeight = 56.dp,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF303134),
+                            contentColor = Color.White,
+                            disabledContainerColor = Color(0xFF303134),
+                            disabledContentColor = Color(0xFF888888)
+                        )
                     ) { Text("Search") }
                 }
                 Text(pdfStatus, color = Color.LightGray, fontSize = 10.sp)
@@ -1122,8 +1161,8 @@ private fun PixelHome() {
                             unfocusedBorderColor = Color.Gray,
                             focusedLabelColor = Color.LightGray,
                             unfocusedLabelColor = Color.LightGray,
-                            focusedContainerColor = Color(0xFF303134),
-                            unfocusedContainerColor = Color(0xFF303134)
+                            focusedContainerColor = Color(0xFF45474B),
+                            unfocusedContainerColor = Color(0xFF45474B)
                         )
                     )
                     if (!nativeModelReady) {
@@ -1140,7 +1179,7 @@ private fun PixelHome() {
                                 fontSize = 11.sp
                             )
                             Text(result.text.take(280), color = Color.LightGray, fontSize = 10.sp)
-                            Button(
+                            PixelButton(
                                 onClick = {
                                     val question = pdfQuestion.trim().ifBlank { "Summarise this passage." }
                                     val locationType = if (result.documentName.endsWith(".epub", ignoreCase = true)) "chapter" else "page"
@@ -1159,6 +1198,7 @@ private fun PixelHome() {
                 Column(
                     modifier = Modifier.fillMaxWidth()
                         .background(Color(0xFF303134), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color.White, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -1171,7 +1211,15 @@ private fun PixelHome() {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { showOptions = true }, modifier = Modifier.fillMaxWidth()) { Text("Options & Settings") }
+                PixelButton(
+                    onClick = { showOptions = true },
+                    modifier = Modifier.fillMaxWidth().border(1.dp, Color.White, RoundedCornerShape(8.dp)),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF303134),
+                        contentColor = Color.White
+                    )
+                ) { Text("Options & Settings") }
                 Spacer(Modifier.height(8.dp))
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
                     Text("Pixel Status: $status", color = Color.White, fontSize = 12.sp)
@@ -1180,4 +1228,46 @@ private fun PixelHome() {
             }
         }
     }
+}
+@Composable
+private fun SettingsPanel(
+    title: String,
+    description: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 7.dp)
+            .background(Color.Black, RoundedCornerShape(14.dp))
+            .border(1.dp, Color.White, RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+        content = {
+            Text(title, color = Color.White, fontSize = 14.sp)
+            Text(description, color = Color(0xFFD0D0D0), fontSize = 11.sp)
+            content()
+        }
+    )
+}
+
+
+@Composable
+private fun PixelButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(8.dp),
+    buttonHeight: androidx.compose.ui.unit.Dp = 48.dp,
+    colors: ButtonColors = ButtonDefaults.buttonColors(containerColor = Color(0xFF303134), contentColor = Color.White, disabledContainerColor = Color(0xFF303134), disabledContentColor = Color(0xFF888888)),
+    content: @Composable RowScope.() -> Unit
+) {
+    Material3Button(
+        onClick = onClick,
+        modifier = modifier.height(buttonHeight).border(1.dp, Color.White, shape),
+        enabled = enabled,
+        shape = shape,
+        colors = colors,
+        content = content
+    )
 }
