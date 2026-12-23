@@ -101,6 +101,8 @@ private fun PixelHome() {
     var sleepMode by remember { mutableStateOf(false) }
     val screenAlpha by animateFloatAsState(targetValue = if (sleepMode) 0.22f else 1f, animationSpec = tween(1800), label = "sleepScreenDim")
     val faceAlpha by animateFloatAsState(targetValue = if (sleepMode) 0f else 1f, animationSpec = tween(2200), label = "sleepFaceFade")
+    val debugLog = remember(context) { PixelDebugLog(context) }
+    val developmentLog = remember(context) { PixelDevelopmentLog(context) }
     var showOptions by remember { mutableStateOf(false) }
     fun registerActivity() {
         val now = SystemClock.elapsedRealtime()
@@ -128,10 +130,8 @@ private fun PixelHome() {
     var importedModelFile by remember { mutableStateOf<File?>(null) }
     var isLoadingLocalModel by remember { mutableStateOf(false) }
     var nativeModelReady by remember { mutableStateOf(false) }
-    val debugLog = remember(context) { PixelDebugLog(context) }
     var debugEnabled by remember { mutableStateOf(debugLog.enabled) }
     var showDiagnostics by remember { mutableStateOf(false) }
-    val developmentLog = remember(context) { PixelDevelopmentLog(context) }
     var developmentEnabled by remember { mutableStateOf(developmentLog.enabled) }
     var showDevelopmentLog by remember { mutableStateOf(false) }
     var lastInteractionTime by remember { mutableStateOf("") }
