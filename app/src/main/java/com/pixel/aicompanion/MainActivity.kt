@@ -1,10 +1,12 @@
 package com.pixel.aicompanion
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Debug
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -311,6 +313,18 @@ private fun PixelHome() {
         }
     }
 
+    fun memorySnapshot(): String {
+        val runtime = Runtime.getRuntime()
+        val javaHeapUsedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
+        val nativeHeapMb = Debug.getNativeHeapAllocatedSize() / (1024 * 1024)
+        val processPssMb = Debug.getPss() / 1024
+        val memoryInfo = ActivityManager.MemoryInfo()
+        val activityManager = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? ActivityManager
+        activityManager?.getMemoryInfo(memoryInfo)
+        val availableRamMb = if (activityManager != null) memoryInfo.availMem / (1024 * 1024) else -1L
+        return "java_heap_used_mb=${javaHeapUsedMb}; native_heap_allocated_mb=${nativeHeapMb}; process_pss_mb=${processPssMb}; system_available_ram_mb=${availableRamMb}; low_memory=${memoryInfo.lowMemory}"
+    }
+
     fun sourceFileSize(uri: Uri): Long? = runCatching {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
@@ -326,8 +340,8 @@ private fun PixelHome() {
             val sourceSize = sourceFileSize(file.uri)
             var stage = "start"
             var copiedBytes = 0L
-            debugLog.record("PDF", "index_button_pressed", "file=${file.name}; model_loaded=${nativeModelReady}; size_bytes=${sourceSize ?: "unknown"}")
-            developmentLog.documentPipelineEvent("index_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize)
+            debugLog.record("PDF", "index_button_pressed", "file=${file.name}; model_loaded=${nativeModelReady}; size_bytes=${sourceSize ?: "unknown"}; ${memorySnapshot()}")
+            developmentLog.documentPipelineEvent("index_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, memoryDetail = memorySnapshot())
             if (nativeModelReady) {
                 pdfStatus = "Unload the local model before indexing a PDF. This reduces memory use."
                 debugLog.record("PDF", "index_blocked_model_loaded", "file=${file.name}")
@@ -338,7 +352,7 @@ private fun PixelHome() {
             pdfStatus = "Preparing ${file.name}..."
             try {
                 stage = "copy_source"
-                developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize)
+                developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, memoryDetail = memorySnapshot())
                 val extraction = withContext(Dispatchers.IO) {
                     val temporaryPdf = File(context.cacheDir, "pixel-import-${System.currentTimeMillis()}.pdf")
                     try {
@@ -359,9 +373,9 @@ private fun PixelHome() {
                             }
                         }
                         debugLog.record("PDF", "source_copy_completed", "file=${file.name}; bytes=${copiedBytes}")
-                        developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, outcome = "success")
+                        developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, outcome = "success", memoryDetail = memorySnapshot())
                         stage = "extract_pdf"
-                        developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes)
+                        developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, memoryDetail = memorySnapshot())
                         PixelPdfReader.extract(context, temporaryPdf)
                     } finally {
                         temporaryPdf.delete()
@@ -369,17 +383,17 @@ private fun PixelHome() {
                 }
                 val extractionDuration = SystemClock.elapsedRealtime() - startedAt
                 debugLog.record("PDF", "extraction_completed", "file=${file.name}; pages=${extraction.pageCount}; chunks=${extraction.chunks.size}; chars=${extraction.extractedCharacters}; bytes=${copiedBytes}; duration_ms=${extractionDuration}")
-                developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, "extract_pdf", sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = extractionDuration, pageCount = extraction.pageCount, chunkCount = extraction.chunks.size, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "pages_without_selectable_text=${extraction.pagesWithoutSelectableText}")
+                developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, "extract_pdf", sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = extractionDuration, pageCount = extraction.pageCount, chunkCount = extraction.chunks.size, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "pages_without_selectable_text=${extraction.pagesWithoutSelectableText}", memoryDetail = memorySnapshot())
 
                 stage = "save_database"
-                developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, pageCount = extraction.pageCount, chunkCount = extraction.chunks.size)
+                developmentLog.documentPipelineEvent("stage_started", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, pageCount = extraction.pageCount, chunkCount = extraction.chunks.size, memoryDetail = memorySnapshot())
                 val chunkCount = withContext(Dispatchers.IO) {
                     documentStore.indexPdf(file.name, extraction, sourceUri = file.uri.toString())
                 }
                 libraryDocuments = withContext(Dispatchers.IO) { documentStore.listDocuments() }
                 val stored = libraryDocuments.firstOrNull { it.name == file.name }
                 debugLog.record("PDF", "database_save_completed", "file=${file.name}; chunks=${chunkCount}; document_found=${stored != null}; library_count=${libraryDocuments.size}")
-                developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.pageCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = if (stored != null) "success" else "catalogue_entry_missing")
+                developmentLog.documentPipelineEvent("stage_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.pageCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = if (stored != null) "success" else "catalogue_entry_missing", memoryDetail = memorySnapshot())
 
                 stage = "export_markdown"
                 val exportStatus = if (stored == null) {
@@ -401,18 +415,28 @@ private fun PixelHome() {
                 }
                 pdfStatus = "Indexed ${file.name}: ${extraction.pageCount} pages, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Pages without selectable text: ${extraction.pagesWithoutSelectableText}.$exportStatus"
                 debugLog.record("PDF", "indexed", "pages=${extraction.pageCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
-                developmentLog.documentPipelineEvent("index_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.pageCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "library_document_count=${libraryDocuments.size}; export_status=$exportStatus")
+                developmentLog.documentPipelineEvent("index_completed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.pageCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "library_document_count=${libraryDocuments.size}; export_status=$exportStatus", memoryDetail = memorySnapshot())
                 developmentLog.documentEvent(
                     event = "indexed",
                     document = file.name,
                     matches = chunkCount,
                     detail = "pages=${extraction.pageCount}; extracted_characters=${extraction.extractedCharacters}; pages_without_text=${extraction.pagesWithoutSelectableText}"
                 )
+            } catch (error: OutOfMemoryError) {
+                val message = "Not enough memory to index this PDF. Close other apps and try again with a smaller file."
+                pdfStatus = message
+                debugLog.record("ERROR", "pdf_index_out_of_memory", "file=${file.name}; stage=${stage}; bytes_copied=${copiedBytes}; ${memorySnapshot()}")
+                developmentLog.documentPipelineEvent("index_failed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, outcome = "out_of_memory", error = message, memoryDetail = memorySnapshot())
+            } catch (error: OutOfMemoryError) {
+                val message = "Not enough memory to index this EPUB. Close other apps and try again with a smaller file."
+                pdfStatus = message
+                debugLog.record("ERROR", "epub_index_out_of_memory", "file=${file.name}; stage=${stage}; bytes_copied=${copiedBytes}; ${memorySnapshot()}")
+                developmentLog.documentPipelineEvent("index_failed", "epub", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, outcome = "out_of_memory", error = message, memoryDetail = memorySnapshot())
             } catch (error: Exception) {
                 val message = error.message ?: error.javaClass.simpleName
                 pdfStatus = message
                 debugLog.record("ERROR", "pdf_index_failed", "file=${file.name}; stage=${stage}; bytes_copied=${copiedBytes}; ${message}")
-                developmentLog.documentPipelineEvent("index_failed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, outcome = "failed", error = message)
+                developmentLog.documentPipelineEvent("index_failed", "pdf", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, outcome = "failed", error = message, memoryDetail = memorySnapshot())
             } finally {
                 isIndexingPdf = false
             }
@@ -460,7 +484,7 @@ private fun PixelHome() {
                         debugLog.record("EPUB", "source_copy_completed", "file=${file.name}; bytes=${copiedBytes}")
                         developmentLog.documentPipelineEvent("stage_completed", "epub", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, outcome = "success")
                         stage = "extract_epub"
-                        developmentLog.documentPipelineEvent("stage_started", "epub", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes)
+                        developmentLog.documentPipelineEvent("stage_started", "epub", file.name, stage, sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, memoryDetail = memorySnapshot())
                         PixelEpubReader.extract(temporaryEpub)
                     } finally {
                         temporaryEpub.delete()
@@ -494,7 +518,7 @@ private fun PixelHome() {
                 }
                 pdfStatus = "Indexed EPUB ${file.name}: ${extraction.chapterCount} chapters, $chunkCount searchable sections, ${extraction.extractedCharacters} text characters. Title: ${extraction.title}. Author: ${extraction.author.ifBlank { "not supplied" }}.$exportStatus"
                 debugLog.record("EPUB", "indexed", "chapters=${extraction.chapterCount}; chunks=$chunkCount; chars=${extraction.extractedCharacters}")
-                developmentLog.documentPipelineEvent("index_completed", "epub", file.name, "export_markdown", sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.chapterCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "library_document_count=${libraryDocuments.size}; title=${extraction.title}")
+                developmentLog.documentPipelineEvent("index_completed", "epub", file.name, "export_markdown", sourceFileSizeBytes = sourceSize, bytesCopied = copiedBytes, durationMs = SystemClock.elapsedRealtime() - startedAt, pageCount = extraction.chapterCount, chunkCount = chunkCount, extractedCharacters = extraction.extractedCharacters, outcome = "success", detail = "library_document_count=${libraryDocuments.size}; title=${extraction.title}", memoryDetail = memorySnapshot())
                 developmentLog.documentEvent(
                     event = "epub_indexed",
                     document = file.name,
