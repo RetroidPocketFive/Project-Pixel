@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -8,6 +9,7 @@
 namespace {
 std::mutex g_mutex;
 bool g_backend_initialized = false;
+std::atomic<bool> g_cancel_requested{false};
 llama_model * g_model = nullptr;
 llama_context * g_context = nullptr;
 
@@ -85,10 +87,11 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeLoadModel(
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerate(
+Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerateStreaming(
         JNIEnv * env, jobject, jobjectArray jroles, jobjectArray jcontents,
-        jint requested_max_tokens, jfloat temperature) {
+        jint requested_max_tokens, jfloat temperature, jobject callback) {
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_cancel_requested.store(false, std::memory_order_release);
     if (g_model == nullptr || g_context == nullptr) {
         return env->NewStringUTF("ERROR: No local model is loaded.");
     }
@@ -113,6 +116,12 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerate(
         if (role != nullptr) env->DeleteLocalRef(role);
         if (content != nullptr) env->DeleteLocalRef(content);
     }
+
+    if (callback == nullptr) return env->NewStringUTF("ERROR: No token callback was supplied.");
+    jclass callback_class = env->GetObjectClass(callback);
+    if (callback_class == nullptr) return nullptr;
+    jmethodID on_token_bytes = env->GetMethodID(callback_class, "onTokenBytes", "([B)V");
+    if (on_token_bytes == nullptr) return nullptr;
 
     const char * chat_template = llama_model_chat_template(g_model, nullptr);
     if (chat_template == nullptr) {
@@ -196,7 +205,12 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerate(
 
     std::string answer;
     bool decode_failed = false;
+    bool was_cancelled = false;
     for (int32_t step = 0; step < max_tokens; ++step) {
+        if (g_cancel_requested.load(std::memory_order_acquire)) {
+            was_cancelled = true;
+            break;
+        }
         const llama_token token = llama_sampler_sample(sampler, g_context, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
         llama_sampler_accept(sampler, token);
@@ -209,7 +223,22 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerate(
             piece_length = llama_token_to_piece(vocab, token, piece.data(),
                                                  static_cast<int32_t>(piece.size()), 0, false);
         }
-        if (piece_length > 0) answer.append(piece.data(), static_cast<size_t>(piece_length));
+        if (piece_length > 0) {
+            answer.append(piece.data(), static_cast<size_t>(piece_length));
+            jbyteArray chunk = env->NewByteArray(piece_length);
+            if (chunk == nullptr) {
+                llama_sampler_free(sampler);
+                return env->NewStringUTF("ERROR: Pixel could not allocate a token callback buffer.");
+            }
+            env->SetByteArrayRegion(chunk, 0, piece_length,
+                reinterpret_cast<const jbyte *>(piece.data()));
+            if (!env->ExceptionCheck()) env->CallVoidMethod(callback, on_token_bytes, chunk);
+            env->DeleteLocalRef(chunk);
+            if (env->ExceptionCheck()) {
+                llama_sampler_free(sampler);
+                return nullptr;
+            }
+        }
 
         if (step + 1 < max_tokens) {
             llama_token next_token = token;
@@ -222,8 +251,9 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeGenerate(
     }
     llama_sampler_free(sampler);
     if (decode_failed) return env->NewStringUTF("ERROR: Text generation stopped because llama.cpp could not process the next token.");
+    if (was_cancelled || g_cancel_requested.load(std::memory_order_acquire)) return env->NewStringUTF("CANCELLED");
     if (answer.empty()) return env->NewStringUTF("ERROR: The model returned an empty answer. Try a different prompt or model.");
-    return env->NewStringUTF(answer.c_str());
+    return env->NewStringUTF("COMPLETED");
 }
 
 extern "C"
@@ -232,4 +262,12 @@ Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeUnloadModel(
         JNIEnv *, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     release_model_locked();
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_pixel_aicompanion_llama_LlamaNativeRuntime_nativeCancelGeneration(
+        JNIEnv *, jobject) {
+    // Lock-free by design: generation owns g_mutex while using the llama context.
+    g_cancel_requested.store(true, std::memory_order_release);
 }
